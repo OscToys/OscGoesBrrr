@@ -25,7 +25,7 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
             summary={
                 <Stack direction="row" sx={{width: '100%', alignItems: 'center', justifyContent: 'space-between'}}>
                     <Stack direction="row" spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
-                        <ConnectionBubble color="success.main" />
+                        <ConnectionBubble status="success" />
                         <Stack sx={{minWidth: 0}}>
                             <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{output.name || output.id}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
