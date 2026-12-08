@@ -4,7 +4,6 @@ import {test} from 'node:test';
 import {createServer} from 'vite';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {createTheme} from '@mui/material/styles';
 import {atom, createStore, Provider} from 'jotai';
 import type {OutputConfig, OutputLink} from '../../../common/application/configTypes';
 import type {OutputDeviceInfo, SettingsStatePayload} from '../../../common/application/ipcContract';
@@ -90,8 +89,7 @@ test('unknown link and output rows retain their settings and show fallback edito
     assert.match(outputMarkup, /Level \(50%\)/);
     assert.equal((outputMarkup.match(/aria-label="Enable link"/g) ?? []).length, 2);
     assert.equal((outputMarkup.match(/aria-label="Remove link"/g) ?? []).length, 2);
-    const theme = createTheme();
-    assert.ok(outputMarkup.includes(`border-radius:50%;background-color:${theme.palette.warning.main};`));
+    assert.match(outputMarkup, /<svg[^>]*aria-label="Warning"/);
     assert.doesNotMatch(outputMarkup, /Intiface is not connected/);
     assert.deepEqual(store.get(outputAtom), output);
 
@@ -131,7 +129,7 @@ test('unknown link and output rows retain their settings and show fallback edito
     assert.match(ownerMarkup, /Prefer absolute position over oscillation/);
     assert.match(ownerMarkup, /Advanced Stroker Settings/);
     assert.equal((ownerMarkup.match(/aria-label="Enable link"/g) ?? []).length, 2);
-    assert.ok(ownerMarkup.includes(`border-radius:50%;background-color:${theme.palette.success.main};`));
+    assert.match(ownerMarkup, /<svg[^>]*aria-label="OK"/);
     assert.deepEqual(store.get(knownAtom), knownOutput);
     const created = registry['pluginsById'].get('intiface').createOutput('new-device');
     assert.equal(created.plugin, 'intiface');

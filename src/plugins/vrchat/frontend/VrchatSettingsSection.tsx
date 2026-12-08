@@ -8,7 +8,7 @@ import MyAccordion from "../../../frontend/components/util/MyAccordion";
 import NotchedBox from "../../../frontend/components/util/NotchedBox";
 import ConnectionBubble from "../../../frontend/components/settings/ConnectionBubble";
 import {useAtom, useAtomValue} from "jotai";
-import {getConnectionBubbleColor} from "../../../frontend/utils/connectionBubbleColor";
+import {getConnectionStatus} from "../../../frontend/utils/connectionStatus";
 import {useSettingsStateAtom} from "../../../frontend/components/settings/SettingsStateAtomContext";
 import {selectAtom} from "jotai/utils";
 
@@ -163,7 +163,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
         });
     }
 
-    const connectionColor = getConnectionBubbleColor(alerts);
+    const connectionStatus = getConnectionStatus(alerts);
     const diagnosticsText = [
         `OGB OSC: ${vrchat.diagnostics.ogbOscPort ?? "n/a"}`,
         `OGB OSCQ: ${vrchat.diagnostics.ogbOscqueryPort ?? "n/a"}`,
@@ -182,7 +182,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
             onChange={onChange}
             summary={
                 <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
-                    <ConnectionBubble color={connectionColor} />
+                    <ConnectionBubble status={connectionStatus} />
                     <Typography variant="h6">VRChat</Typography>
                 </Stack>
             }
