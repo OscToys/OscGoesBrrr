@@ -3,7 +3,7 @@ import {Button, Stack, Typography} from "@mui/material";
 import {Label as LabelIcon, Waves as WavesIcon} from "@mui/icons-material";
 import {OutputDeviceInfo} from "../../../common/application/ipcContract";
 import MyAccordion from "../util/MyAccordion";
-import ConnectionBubble from "./ConnectionBubble";
+import ConnectionStatus from "./ConnectionStatus";
 import {type Atom, useAtomValue, useSetAtom, type WritableAtom} from "jotai";
 import type {OutputIdentity} from '../../../common/application/outputIdentity';
 import {pluginsById} from '../../plugins/plugins';
@@ -24,8 +24,8 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
             onChange={() => {}}
             summary={
                 <Stack direction="row" sx={{width: '100%', alignItems: 'center', justifyContent: 'space-between'}}>
-                    <Stack direction="row" spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
-                        <ConnectionBubble color="success.main" />
+                    <Stack direction="row" useFlexGap spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
+                        <ConnectionStatus status="success" />
                         <Stack sx={{minWidth: 0}}>
                             <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{output.name || output.id}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>

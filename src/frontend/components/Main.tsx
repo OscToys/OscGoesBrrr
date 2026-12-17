@@ -42,7 +42,7 @@ export default function Main() {
 
         <div className="leftColumn">
             <header>
-                <img src={bannerPath} alt="OscGoesBrrr"/>
+                <img src={bannerPath} alt="OscGoesBrrr" draggable={false}/>
             </header>
             {SelectButton("home", "Home", faHome)}
             {SelectButton("logs", "Debug Logs", faTerminal)}

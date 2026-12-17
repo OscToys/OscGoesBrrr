@@ -2,8 +2,7 @@ import React from "react";
 import {Alert, AlertColor, Box, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
 import TextCommitInput from "../../../frontend/components/util/TextCommitInput";
 import MyAccordion from "../../../frontend/components/util/MyAccordion";
-import ConnectionBubble from "../../../frontend/components/settings/ConnectionBubble";
-import {getConnectionBubbleColor} from "../../../frontend/utils/connectionBubbleColor";
+import ConnectionStatus from "../../../frontend/components/settings/ConnectionStatus";
 import {useSettingsStateAtom} from "../../../frontend/components/settings/SettingsStateAtomContext";
 import {useAtom, useAtomValue} from "jotai";
 import {selectAtom} from "jotai/utils";
@@ -58,8 +57,8 @@ function IntifaceSettingsSection({configAtom}: PluginSettingsProps) {
             expanded={expanded}
             onChange={onChange}
             summary={
-                <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
-                    <ConnectionBubble color={getConnectionBubbleColor(alerts)} />
+                <Stack direction="row" useFlexGap spacing={1} sx={{alignItems: 'center'}}>
+                    <ConnectionStatus alerts={alerts} />
                     <Typography variant="h6">Intiface</Typography>
                 </Stack>
             }

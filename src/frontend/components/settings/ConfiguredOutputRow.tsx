@@ -4,12 +4,11 @@ import {OutputDeviceInfo} from "../../../common/application/ipcContract";
 import {Alert, IconButton, Stack, Switch, Typography} from "@mui/material";
 import {Delete as DeleteIcon, Label as LabelIcon, Waves as WavesIcon} from "@mui/icons-material";
 import MyAccordion from "../util/MyAccordion";
-import ConnectionBubble from "./ConnectionBubble";
+import ConnectionStatus from "./ConnectionStatus";
 import OutputLinks from "./OutputLinks";
 import {atom, type Atom, type PrimitiveAtom, useAtom, useAtomValue} from "jotai";
 import {selectAtom} from "jotai/utils";
 import {focusKeyAtom} from "../../utils/atomUtils";
-import {getConnectionBubbleColor} from "../../utils/connectionBubbleColor";
 import {useSettingsStateAtom} from "./SettingsStateAtomContext";
 
 import {pluginsById} from '../../plugins/plugins';
@@ -55,8 +54,8 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
             onChange={setExpanded}
             summary={
                 <Stack direction="row" sx={{width: '100%', alignItems: 'center', justifyContent: 'space-between'}}>
-                    <Stack direction="row" spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
-                        <ConnectionBubble color={unknown ? 'warning.main' : getConnectionBubbleColor(alerts)} />
+                    <Stack direction="row" useFlexGap spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
+                        {unknown ? <ConnectionStatus status="warning" /> : <ConnectionStatus alerts={alerts} />}
                         <Stack sx={{minWidth: 0}}>
                             <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{displayName}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
