@@ -1,8 +1,7 @@
 import React, {useState} from "react";
 import {PluginRuntimes} from '../plugins/PluginComponents';
 import {pluginPages, pluginNavigation} from '../plugins/plugins';
-// @ts-ignore
-import logoPath from '../../icons/ogb-logo.png';
+import bannerPath from '../../icons/ogb-banner.svg?no-inline';
 import Settings from "./settings/Settings";
 import classNames from "classnames";
 import DebugLog from "./DebugLog";
@@ -42,7 +41,9 @@ export default function Main() {
         <PluginRuntimes />
 
         <div className="leftColumn">
-            <img src={logoPath}/>
+            <header>
+                <img src={bannerPath} alt="OscGoesBrrr"/>
+            </header>
             {SelectButton("home", "Home", faHome)}
             {SelectButton("logs", "Debug Logs", faTerminal)}
             {pluginPages.map(page => <React.Fragment key={page.id}>{SelectButton(page.id, page.label, page.icon)}</React.Fragment>)}

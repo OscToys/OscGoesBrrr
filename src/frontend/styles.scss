@@ -45,15 +45,23 @@ textarea {
 }
 
 .leftColumn {
-    width: 220px;
-    min-width: 220px;
+    flex: 0 0 220px;
     border-right: 1px solid rgba(255,255,255,0.1);
 
-    > img {
-        width: 220px;
-        padding: 0 25px;
-        display: block;
-        border-bottom: 1px solid rgba(255,255,255,0.1);
+    > header {
+        aspect-ratio: 619 / 130;
+        overflow: clip;
+        position: relative;
+
+        // Render at twice the size to smooth the lettering at 1x in Chromium.
+        > img {
+            position: absolute;
+            width: auto;
+            height: 200%;
+            transform: translateX(-2px) scale(.5);
+            transform-origin: top left;
+            will-change: transform;
+        }
     }
     > div {
         font-size: 20px;
