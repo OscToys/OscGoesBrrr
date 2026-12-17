@@ -13,7 +13,12 @@ test('JSON state watches nonrecursively and follows edits, replacements and recr
     // Load the real typia-backed error helper through the production transform.
     const server = await createServer({
         configFile: false,
-        server: {middlewareMode: true, hmr: false},
+        // Keep Vite's project watches out of the fs.watch assertions below.
+        server: {
+            middlewareMode: true,
+            hmr: false,
+            watch: null,
+        },
         optimizeDeps: {noDiscovery: true},
         plugins: [typiaPlugin(path.resolve('src/main/tsconfig.typia.json'))],
     });

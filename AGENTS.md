@@ -1,15 +1,12 @@
 # Repository Agent Notes
 
 ## Config Policy
-- Do not implement JSON->JSON migration/backfill logic yet.
-- Nobody has released JSON configs for this project yet.
+- Use `upgradeConfig` and the existing plugin upgrade hooks for versioned JSON migrations.
 - Keep `Config` schema strict and explicit.
 - If `config.json` is invalid, surface the error and block saving instead of auto-healing unknown shapes.
 
 ## Typecheck Routine
-- Do not run a standalone common compile as the default verification step.
-- Use `pnpm run typecheck` for routine verification (main + frontend only).
-- Never run `webpack` unless the user explicitly instructs it.
+- Use `pnpm run typecheck` for routine verification (main, preload and frontend).
 - For `pnpm` commands that need network access (install/add/up/outdated/audit, etc.), request escalated permissions immediately so approval is prompted right away.
 - For local/offline `pnpm` commands (for example `pnpm run typecheck`), run in sandbox by default.
 
