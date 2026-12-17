@@ -1,4 +1,7 @@
 minimumReleaseAge: 10080
+storeDir: .pnpm-store
+cacheDir: .pnpm-store/cache
+packageImportMethod: copy
 minimumReleaseAgeExclude:
   - '@ttsc/*'
   - ttsc
