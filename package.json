@@ -103,6 +103,34 @@
       "icon": "src/icons/ogb-logo.ico",
       "artifactName": "OscGoesBrrr-${version}.exe"
     },
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "icon": "src/icons/ogb-logo.png",
+      "identity": "-",
+      "notarize": false,
+      "artifactName": "OscGoesBrrr-macos-${arch}-${version}.${ext}"
+    },
+    "dmg": {
+      "title": "OscGoesBrrr",
+      "background": "src/icons/ogb-dmg.png",
+      "iconSize": 96,
+      "contents": [
+        {
+          "x": 155,
+          "y": 195,
+          "type": "file"
+        },
+        {
+          "x": 465,
+          "y": 195,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ]
+    },
     "linux": {
       "target": "AppImage",
       "icon": "src/icons/ogb-logo.png",
