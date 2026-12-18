@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import './plugins/registerPlugins';
 import 'source-map-support/register';
-import {app} from 'electron';
+import {app, dialog} from 'electron';
 import util from 'util';
 import {Container} from 'typedi';
 import Bridge from './bridge';
@@ -47,11 +47,55 @@ const runtime = new PluginRuntime(plugins, {
 const pluginsReady = runtime.start().then(started => {
     if (started) bridge.start();
 });
-app.once('before-quit', () => {
+void pluginsReady.catch(error => console.error('Plugin startup failed', error));
+
+function sendSaveErrors() {
+    mainWindowService.send(
+        'storage:changed',
+        configService.getSaveError(),
+        backendDataService.getSaveError(),
+    );
+}
+configService.on('saveError', sendSaveErrors);
+backendDataService.on('saveError', sendSaveErrors);
+handleIpc('storage:request', sendSaveErrors);
+
+async function flushStorage() {
+    const results = await Promise.allSettled([configService.flush(), backendDataService.flush()]);
+    return results.flatMap(result => result.status === 'rejected' ? [String(result.reason)] : []);
+}
+handleIpc('storage:retry', async () => {
+    await flushStorage();
+});
+
+let quitting = false;
+async function finishQuit() {
+    while (true) {
+        const errors = await flushStorage();
+        if (!errors.length) break;
+        const choice = dialog.showMessageBoxSync({
+            type: 'warning',
+            message: 'Some changes could not be saved.',
+            detail: errors.join('\n'),
+            buttons: ['Retry', 'Quit without saving'],
+            cancelId: 0,
+        });
+        if (choice === 1) break;
+    }
+    app.off('before-quit', beforeQuit);
+    app.quit();
+}
+function beforeQuit(event: Electron.Event) {
+    event.preventDefault();
+    if (quitting) return;
+    quitting = true;
     bridge.stop();
     try { runtime.stop(); } catch (error) { console.error('Plugin cleanup failed', error); }
-});
-void pluginsReady.catch(error => console.error('Plugin startup failed', error));
+    configService.beginShutdown();
+    backendDataService.beginShutdown();
+    void finishQuit();
+}
+app.on('before-quit', beforeQuit);
 
 handleIpc('settings-state:request', async () => {
     try {

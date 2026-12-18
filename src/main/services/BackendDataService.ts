@@ -43,12 +43,15 @@ export default class BackendDataService extends AbstractJsonStateService<Backend
         const offReset = handleIpc('backendData:reset', async () => {
             await this.resetToDefaults();
         });
+        const offReload = handleIpc('backendData:reload', () => this.reloadAfterSaveFailure());
 
         const offOpen = handleIpc('backendData:open', async () => {
+            await this.flush().catch(() => {}); // Keep the on-disk file accessible after a failed save.
             return await shell.openPath(this.savePath);
         });
         app.once('before-quit', () => {
             offReset();
+            offReload();
             offOpen();
         });
     }

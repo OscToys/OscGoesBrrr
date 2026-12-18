@@ -209,7 +209,12 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                     >
                         <Stack spacing={2}>
                             <FormControlLabel
-                                label={t('useQuery')}
+                                label={
+                                    <Stack spacing={0}>
+                                        <Typography>{t('useQuery')}</Typography>
+                                        <Typography variant="caption">{t('useQueryHelp')}</Typography>
+                                    </Stack>
+                                }
                                 control={
                                     <Switch
                                         checked={useOscQuery}

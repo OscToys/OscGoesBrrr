@@ -34,6 +34,13 @@ test('SPS filters and summaries use the selected language and word order', () =>
     assert.equal(t('openFile', {file: 'A&B'}), 'Open A&B');
 });
 
+test('file conflict warnings keep the filename in both languages', () => {
+    for (const file of ['config.json', 'backendData.json']) {
+        assert.ok(t('fileChanged', {file, lng: 'en'}).includes(file + ' changed on disk'));
+        assert.ok(t('fileChanged', {file, lng: 'ja'}).includes(file + ' が変更されました'));
+    }
+});
+
 test('link counts follow the plural rules of the selected language', () => {
     assert.equal(t('linkCount', {count: 0}), '0 links');
     assert.equal(t('linkCount', {count: 1}), '1 link');

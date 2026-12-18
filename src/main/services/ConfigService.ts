@@ -3,7 +3,8 @@ import '../../common/application/registerPlugins';
 import {Config} from "../../common/application/configTypes";
 import path from 'path';
 import {app, shell} from 'electron';
-import {freeze, type Draft} from "immer";
+import {applyPatches, freeze, type Draft} from "immer";
+import {configEditSchema, type ConfigEdit, type ConfigEditResult} from '../../common/application/configEdits';
 import AbstractJsonStateService, {type NormalizeSource} from "./AbstractJsonStateService";
 import MainWindowService from "./MainWindowService";
 import {handleIpc} from "../ipc";
@@ -23,7 +24,12 @@ export default class ConfigService extends AbstractJsonStateService<Config> {
             parseConfig,
             upgradeConfig,
         );
-        this.on('changed', () => this.sendCurrentConfig());
+        this.on('changed', (_data, _error, source) => {
+            if (source === 'load') this.sendCurrentConfig();
+        });
+        this.on('saveError', error => {
+            if (error) this.sendCurrentConfig();
+        });
         this.registerIpcHandlers();
     }
 
@@ -40,27 +46,55 @@ export default class ConfigService extends AbstractJsonStateService<Config> {
         });
     }
 
+    private snapshot() {
+        return {generation: this.loadGeneration, config: this.getCached()};
+    }
+
     private sendCurrentConfig() {
         const loadError = this.getLoadError();
         if (loadError) this.mainWindowService.send('config:changed', {ok: false, error: loadError});
-        else this.mainWindowService.send('config:changed', {ok: true, data: this.getCached()});
+        else this.mainWindowService.send('config:changed', {ok: true, data: this.snapshot()});
+    }
+
+    private applyEdit(draft: Draft<Config>, {generation, patches}: ConfigEdit) {
+        if (generation !== this.loadGeneration) {
+            throw new Error('Settings changed. Review the updated settings and try again.');
+        }
+        applyPatches(draft, patches);
+        parseConfig(draft);
     }
 
     private registerIpcHandlers() {
         handleIpc('config:request', async () => {
+            await this.get();
             this.sendCurrentConfig();
         });
 
-        handleIpc('config:set', async (newConfig) => {
-            const validatedConfig = parseConfig(newConfig);
-            await this.mutate(validatedConfig);
+        handleIpc('config:edit', async (raw): Promise<ConfigEditResult> => {
+            try {
+                const corrections: ConfigEdit['patches'] = [];
+                await this.mutate(
+                    draft => this.applyEdit(draft, configEditSchema.parse(raw)),
+                    patches => corrections.push(...patches),
+                );
+                return corrections.length ? {ok: true, corrections} : {ok: true};
+            } catch (error) {
+                return {
+                    ok: false,
+                    error: error instanceof Error ? error.message : String(error),
+                    snapshot: this.snapshot(),
+                };
+            }
         });
 
         handleIpc('config:reset', async () => {
             await this.resetToDefaults();
         });
 
+        handleIpc('config:reload', () => this.reloadAfterSaveFailure());
+
         handleIpc('config:open', async () => {
+            await this.flush().catch(() => {}); // Keep the on-disk file accessible after a failed save.
             return await shell.openPath(this.savePath);
         });
     }

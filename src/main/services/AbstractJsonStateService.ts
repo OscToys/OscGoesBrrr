@@ -1,56 +1,45 @@
 import fs from "fs/promises";
 import path from "path";
 import {watch} from 'node:fs';
-import {freeze, produce, type Draft} from "immer";
+import {freeze, produce, type Draft, type PatchListener} from "immer";
 import TypedEventEmitter from "../../common/TypedEventEmitter";
 import isFileMissingError from "../../common/isFileMissingError";
 import {FileHandle} from "node:fs/promises";
+import type {SaveError} from '../../common/ipcContract';
+
+class FileChangedError extends Error {}
 
 type JsonStateEvents<TData> = {
-    changed: (data: TData, loadError: string | undefined) => void;
+    saveError: (error: SaveError | undefined) => void;
+    changed: (data: TData, loadError: string | undefined, source: NormalizeSource) => void;
 };
 
 type MutationRecipe<TData> = ((draft: Draft<TData>) => void) | TData;
 export type NormalizeSource = 'load' | 'mutate';
 
 /**
- * Base service for JSON-backed state with serialized I/O and change notifications.
- *
- * Guarantees:
- * - Single-writer ordering: all state transitions and file I/O are serialized through one internal queue.
- *   Calls to `mutate`, `resetToDefaults`, initial load, and external-reload handling cannot interleave.
- * - Initial-load gating: `get` and `mutate` wait for the initial load attempt to complete.
- * - Load-error gating for mutation: if the current state has a load error, `mutate` rejects until a successful load clears it.
- * - Durable-before-publish for local mutation: successful `mutate` writes to disk before emitting `changed`.
- * - Canonical persistence on load: when loaded JSON is upgraded/normalized, the canonical normalized form is persisted.
- * - Opt-in upgrade backups: version changes rotate .bak.1.json to .bak.2.json before copying the original.
- * - Last-known-good retention: on load failure, in-memory data is preserved and only `loadError` is updated.
- * - Runtime immutability of committed state: committed `data` snapshots are deep-frozen via Immer.
- * - Reset behavior: `resetToDefaults` deletes the backing file and reloads the configured default snapshot.
- * - External file watch debounce: watcher events are debounced and routed through the same serialized queue.
- * - Self-save suppression: watcher reloads are suppressed for a short window after local writes.
- * - Self-write echo skipping: delayed watcher reloads are skipped when file bytes still match the last local write.
- * - Re-entrancy protection: queued commands cannot synchronously enqueue another command while one is running.
- *
- * Notes:
- * - `upgradeRawData` may mutate the provided raw object and should return a parseable shape for `parseDataFn`.
+ * Edits and reloads run in order. Each edit publishes a frozen snapshot immediately,
+ * so a slow disk write can finish in the background while later edits are applied.
  */
 export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<JsonStateEvents<TData>> {
     private static readonly EXTERNAL_RELOAD_DEBOUNCE_MS = 200;
     private static readonly SELF_SAVE_SUPPRESS_MS = 1500;
 
-    // Serialize all state transitions and file I/O through one queue.
     private commandQueue: Promise<void> = Promise.resolve();
-    private inCommand = false;
+    private closing = false;
+    private dirty = false;
+    private pendingSince?: number;
+    private saveTimer?: NodeJS.Timeout;
+    private writing?: Promise<void>;
+    private saveError?: SaveError;
+    private readonly fileConflict: SaveError;
     private externalWatchStarted = false;
     private stopExternalWatch?: () => void;
     private externalReloadTimer?: NodeJS.Timeout;
     private lastWrittenAtMs = 0;
     private lastKnownFileText?: string;
+    protected loadGeneration = 0;
     private loadError?: string;
-    private resolveInitialLoadPromise: (() => void) | undefined;
-    private readonly initialLoadPromise: Promise<void>;
-    private initialLoadDone = false;
     private readonly defaultData: TData;
     private data: TData;
 
@@ -61,45 +50,98 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         private readonly upgradeRawDataFn?: (raw: unknown) => unknown,
     ) {
         super();
+        this.fileConflict = {changedFile: path.basename(savePath)};
         this.defaultData = freeze(defaultData, true);
         this.data = this.defaultData;
-        this.initialLoadPromise = new Promise<void>((resolve) => {
-            this.resolveInitialLoadPromise = resolve;
-        });
-        this.enqueue(async () => {
-            try {
-                await this.loadFromDisk();
-            } finally {
-                this.markInitialLoadDone();
-            }
-        }).catch(()=>{});
+        void this.enqueue(() => this.loadFromDisk());
     }
 
     async get() {
-        await this.ensureInitialLoad();
+        await this.commandQueue;
         return this.data;
     }
 
-    async mutate(mutator: MutationRecipe<TData>): Promise<TData> {
-        return await this.enqueue(async () => {
-            if (!this.initialLoadDone) {
-                throw this.logAndError(`Mutate ran before initial load completed`);
+    mutate(mutator: MutationRecipe<TData>, onNormalize?: PatchListener): Promise<TData> {
+        if (this.closing) return Promise.reject(new Error('OGB is shutting down.'));
+        return this.enqueue(() => {
+            if (this.loadError) throw new Error(this.loadError);
+            const produced = mutator instanceof Function ? produce(this.data, mutator) : mutator;
+            const next = this.normalizeData(produced, 'mutate', onNormalize);
+            if (next !== this.data) {
+                this.dirty = true;
+                this.emitChanged(next, 'mutate');
             }
-            const loadError = this.getLoadError();
-            if (loadError) throw new Error(loadError);
-
-            let produced;
-            if (mutator instanceof Function) {
-                produced = produce(this.data, mutator);
-            } else {
-                produced = mutator;
-            }
-            const next = this.normalizeData(produced, 'mutate');
-            if (Object.is(next, this.data)) return this.data;
-            await this.writeDataToDisk(next);
-            this.emitChanged(next);
+            if (this.dirty) this.scheduleSave();
             return this.data;
         });
+    }
+
+    private scheduleSave() {
+        const now = Date.now();
+        this.pendingSince ??= now;
+        clearTimeout(this.saveTimer);
+        // Save after a pause, or every two seconds during a continuous slider drag.
+        const delay = Math.max(0, Math.min(250, this.pendingSince + 2000 - now));
+        this.saveTimer = setTimeout(() => {
+            this.saveTimer = undefined;
+            void this.enqueue(() => {
+                if (!this.saveTimer) this.startSave();
+            });
+        }, delay);
+    }
+
+    private cancelSaveTimer() {
+        clearTimeout(this.saveTimer);
+        this.saveTimer = undefined;
+        this.pendingSince = undefined;
+    }
+
+    private startSave() {
+        if (!this.dirty || this.writing) return;
+        this.cancelSaveTimer();
+        this.writing = this.save(this.data);
+        // Background failures are reported via saveError. Explicit flushes also reject.
+        void this.writing.catch(() => {});
+    }
+
+    async flush() {
+        while (true) {
+            // Start the write in order with resets and reloads, then wait outside the queue.
+            const {write} = await this.enqueue(() => {
+                this.startSave();
+                return {write: this.writing};
+            });
+            if (!write) return;
+            await write;
+        }
+    }
+
+    private async save(snapshot: TData) {
+        try {
+            await this.writeDataToDisk(snapshot, {expectedText: this.lastKnownFileText});
+            this.dirty = this.data !== snapshot;
+            this.setSaveError(undefined);
+        } catch (error) {
+            const failure = this.logAndError('Failed to save', error);
+            this.setSaveError(failure.message, error);
+            throw failure;
+        } finally {
+            this.writing = undefined;
+            if (this.pendingSince !== undefined && !this.saveTimer) this.scheduleSave();
+        }
+    }
+
+    getSaveError() {
+        return this.saveError;
+    }
+
+    private setSaveError(message: string | undefined, cause?: unknown) {
+        const error = cause instanceof FileChangedError ? this.fileConflict : message;
+        if (this.saveError === error) return;
+        this.saveError = error;
+        for (const listener of this.rawListeners('saveError')) {
+            void this.notify(() => listener.call(this, error));
+        }
     }
 
     getCached() {
@@ -111,8 +153,8 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
     }
 
     async startExternalWatch() {
-        await this.ensureInitialLoad();
-        if (this.externalWatchStarted) return;
+        await this.commandQueue;
+        if (this.closing || this.externalWatchStarted) return;
         const runReload = () => {
             const remainingSuppressMs = AbstractJsonStateService.SELF_SAVE_SUPPRESS_MS - (Date.now() - this.lastWrittenAtMs);
             if (remainingSuppressMs > 0) {
@@ -140,13 +182,27 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         this.externalWatchStarted = true;
     }
 
-    protected emitChanged(data: TData, loadError: string | undefined = undefined): void {
+    private emitChanged(data: TData, source: NormalizeSource, loadError?: string): void {
         this.data = freeze(data, true);
         this.loadError = loadError;
-        this.emit('changed', this.data, this.loadError);
+        // Keep once() wrappers and let each listener run even if an earlier one throws.
+        for (const listener of this.rawListeners('changed')) {
+            void this.notify(() => listener.call(this, this.data, this.loadError, source));
+        }
     }
 
-    async dispose(): Promise<void> {
+    private async notify(listener: () => void) {
+        try {
+            await listener();
+        } catch (error) {
+            this.logAndError('Change listener failed', error);
+        }
+    }
+
+    // Stop accepting edits before either store begins its final flush. Already
+    // queued edits still run, and a failed flush can still be retried.
+    beginShutdown() {
+        this.closing = true;
         if (this.externalReloadTimer) {
             clearTimeout(this.externalReloadTimer);
             this.externalReloadTimer = undefined;
@@ -156,14 +212,28 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         this.stopExternalWatch = undefined;
     }
 
+    async dispose(): Promise<void> {
+        this.beginShutdown();
+        await this.flush();
+    }
+
+    protected reloadAfterSaveFailure() {
+        if (this.closing) return Promise.reject(new Error('OGB is shutting down.'));
+        return this.enqueue(async () => {
+            await this.writing?.catch(() => {});
+            if (this.saveError) await this.loadFromDisk();
+        });
+    }
+
     protected async resetToDefaults() {
+        if (this.closing) throw new Error('OGB is shutting down.');
         await this.enqueue(async () => {
             try {
+                await this.writing?.catch(() => {});
                 this.log(`Resetting`);
-                this.lastWrittenAtMs = Date.now();
-                await fs.rm(this.savePath, {force: true});
-                this.lastKnownFileText = undefined;
-                await this.loadFromDisk();
+                const defaults = this.prepareLoadedData(this.defaultData);
+                await this.writeDataToDisk(defaults, 'reset');
+                this.publishLoadedData(defaults);
                 this.log(`Reset`);
             } catch (error) {
                 throw this.logAndError(`Failed to reset`, error);
@@ -176,33 +246,32 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         if (error) {
             full += `: ${error instanceof Error ? error.message : String(error)}`;
         }
-        console.error(full);
+        this.log(full, true);
         return new Error(full);
     }
 
-    private log(msg: string) {
-        const full = `[${path.basename(this.savePath)}] ${msg}`;
-        console.log(full);
+    private log(msg: string, isError = false) {
+        try {
+            if (isError) console.error(msg);
+            else console.log(`[${path.basename(this.savePath)}] ${msg}`);
+        } catch {
+            // Logging forwards to the renderer. A closed window cannot undo a disk write.
+        }
     }
 
-    private enqueue<TResult>(command: () => Promise<TResult>): Promise<TResult> {
-        const runCommand = async () => {
-            if (this.inCommand) {
-                throw new Error(`[${path.basename(this.savePath)}] Re-entrant state command is not allowed.`);
-            }
-            this.inCommand = true;
-            try {
-                return await command();
-            } finally {
-                this.inCommand = false;
-            }
-        };
-        const task = this.commandQueue.then(runCommand, runCommand);
+    private enqueue<TResult>(command: () => TResult | Promise<TResult>): Promise<TResult> {
+        const task = this.commandQueue.then(command);
         this.commandQueue = task.then(() => undefined, () => undefined);
         return task;
     }
 
     private async handleExternalChange(): Promise<void> {
+        // A pending save checks the file immediately before replacing it. Never
+        // reload over local edits, even if the watcher fires before the debounce.
+        if (this.dirty) {
+            if (this.saveError && !this.writing) this.scheduleSave();
+            return;
+        }
         let rawText: string | undefined;
         try {
             rawText = await fs.readFile(this.savePath, "utf-8");
@@ -224,17 +293,34 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
             this.log(`Loading`);
             const {normalized, sourceText, shouldPersist} = await this.readAndNormalizeData(prefetchedRawText);
             if (shouldPersist) {
-                await this.writeDataToDisk(normalized);
+                await this.writeDataToDisk(normalized, {expectedText: sourceText});
             } else {
                 this.lastKnownFileText = sourceText;
             }
-            this.emitChanged(normalized);
+            this.publishLoadedData(normalized);
             this.log(`Loaded`);
         } catch (error) {
             const ex = this.logAndError(`Failed to load`, error);
-            this.emitChanged(this.data, ex.message);
+            if (this.dirty) {
+                this.setSaveError(ex.message, error);
+                throw ex;
+            }
+            this.emitChanged(this.data, 'load', ex.message);
             throw ex;
         }
+    }
+
+    private publishLoadedData(data: TData) {
+        this.loadGeneration++;
+        this.cancelSaveTimer();
+        this.dirty = false;
+        this.setSaveError(undefined);
+        this.emitChanged(data, 'load');
+    }
+
+    private prepareLoadedData(raw: unknown) {
+        const parsed = this.parseDataFn(this.upgradeRawData(raw));
+        return this.normalizeData(parsed, 'load');
     }
 
     private async readAndNormalizeData(prefetchedRawText?: string): Promise<{
@@ -260,9 +346,7 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         }
 
         const jsonBeforeUpgrade = JSON.stringify(parsedJson);
-        const upgradedRaw = this.upgradeRawData(parsedJson);
-        const parsed = this.parseDataFn(upgradedRaw);
-        const normalized = this.normalizeData(parsed, 'load');
+        const normalized = this.prepareLoadedData(parsedJson);
         return {
             normalized,
             sourceText,
@@ -270,10 +354,12 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         };
     }
 
-    private async writeDataToDisk(data: TData): Promise<void> {
+    private async writeDataToDisk(
+        data: TData,
+        mode: {expectedText: string | undefined} | 'reset',
+    ): Promise<void> {
         this.log(`Saving`);
         const serialized = JSON.stringify(data, null, 2);
-        await this.backupIfVersionChanged(data);
         const saveDir = path.dirname(this.savePath);
         const tempPath = path.join(
             saveDir,
@@ -289,6 +375,8 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
             await fd.sync();
             await fd.close();
             fd = undefined;
+            // An explicit reset can replace even an unreadable config without rotating upgrade backups.
+            if (mode !== 'reset') await this.checkFileAndBackup(data, mode.expectedText);
             await fs.rename(tempPath, this.savePath);
         } catch(e) {
             if (fd) try { await fd.close(); } catch {}
@@ -300,17 +388,19 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         this.log(`Saved`);
     }
 
-    private async backupIfVersionChanged(data: TData): Promise<void> {
+    private async checkFileAndBackup(data: TData, expectedText: string | undefined): Promise<void> {
         const nextVersion = this.getVersionKey(data);
-        if (nextVersion === undefined) return;
-        let previous: unknown;
+        let currentText: string | undefined;
         try {
-            previous = JSON.parse(await fs.readFile(this.savePath, 'utf8')) as unknown;
+            currentText = await fs.readFile(this.savePath, 'utf8');
         } catch (error) {
-            if (isFileMissingError(error)) return;
-            throw error;
+            if (!isFileMissingError(error)) throw error;
         }
-        if (this.getVersionKey(previous) === nextVersion) return;
+        if (currentText !== expectedText) {
+            throw new FileChangedError(`${path.basename(this.savePath)} changed on disk. Restore the original file to save your edits, or reload to discard them.`);
+        }
+        if (currentText === undefined || nextVersion === undefined) return;
+        if (this.getVersionKey(JSON.parse(currentText)) === nextVersion) return;
 
         const {dir, name, ext} = path.parse(this.savePath);
         const backupPath = path.join(dir, `${name}.bak.1${ext}`);
@@ -324,18 +414,8 @@ export abstract class AbstractJsonStateService<TData> extends TypedEventEmitter<
         await fs.copyFile(this.savePath, backupPath);
     }
 
-    private ensureInitialLoad(): Promise<void> {
-        return this.initialLoadPromise;
-    }
-
-    private markInitialLoadDone() {
-        this.initialLoadDone = true;
-        this.resolveInitialLoadPromise?.();
-        this.resolveInitialLoadPromise = undefined;
-    }
-
-    private normalizeData(data: TData, source: NormalizeSource): TData {
-        return produce(data, (draft) => this.normalizeDraft(draft, source));
+    private normalizeData(data: TData, source: NormalizeSource, onNormalize?: PatchListener): TData {
+        return produce(data, draft => this.normalizeDraft(draft, source), onNormalize);
     }
 
     protected normalizeDraft(_draft: Draft<TData>, _source: NormalizeSource): void {

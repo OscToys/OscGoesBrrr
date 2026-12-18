@@ -6,6 +6,13 @@ import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createServer} from 'vite';
 import type * as Configuration from '../../common/application/configuration';
+import {
+    configEditResultSchema,
+    configPatches,
+    type ConfigEdit,
+    type ConfigSnapshot,
+} from '../../common/application/configEdits';
+import type {Config} from '../../common/application/configTypes';
 import {getDefaultLinks} from '../../plugins/vrchat/shared/config';
 import type ConfigService from './ConfigService';
 import type {IntifaceOutputConfig} from '../../plugins/intiface/shared/config';
@@ -28,8 +35,8 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
                     if (id !== '\0test-electron') return;
                     return `
                         export const handlers = new Map();
-                        export const app = {getPath: () => ${JSON.stringify(directory)}};
-                        export const shell = {openPath: async () => ''};
+                        export const app = {getPath: () => ${JSON.stringify(directory)}, once() {}};
+                        export const shell = {openPath: async filename => filename};
                         export const ipcMain = {
                             handle: (channel, handler) => handlers.set(channel, handler),
                             removeHandler: channel => handlers.delete(channel),
@@ -48,10 +55,46 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
     const {default: ConfigServiceClass} = await server.ssrLoadModule('/src/main/services/ConfigService.ts');
     const {getDefaultConfig} = await server.ssrLoadModule('/src/common/application/configuration.ts') as typeof Configuration;
     const {handlers} = await server.ssrLoadModule('electron');
-    const messages: unknown[] = [];
-    store = new ConfigServiceClass(
-        {send: (...args: unknown[]) => { messages.push(args); return true; }},
-    ) as ConfigService;
+    await t.test('history conflicts preserve both versions until the user reloads the external file', async () => {
+        const {default: BackendDataService} = await server.ssrLoadModule('/src/main/services/BackendDataService.ts');
+        const history = new BackendDataService();
+        const filename = path.join(directory, 'backendData.json');
+        await history.updateDeviceHistory('local', {});
+        const external = {version: 1, deviceHistory: {external: {firstSeen: 1, lastSeen: 2}}};
+        await writeFile(filename, JSON.stringify(external));
+        assert.equal(await handlers.get('backendData:open')({}), filename);
+        assert.deepEqual(history.getSaveError(), {changedFile: 'backendData.json'});
+        assert.ok(history.getCached().deviceHistory.local);
+        assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), external);
+        await handlers.get('backendData:reload')({});
+        assert.deepEqual(history.getCached(), external);
+        assert.equal(history.getSaveError(), undefined);
+        await history.dispose();
+    });
+    let snapshot: ConfigSnapshot;
+    let broadcasts = 0;
+    const window = {
+        send(_channel: string, result: {ok: boolean; data: ConfigSnapshot}) {
+            broadcasts++;
+            if (result.ok) snapshot = result.data;
+            return true;
+        },
+    };
+    let rejectedSnapshot: ConfigSnapshot | undefined;
+    const submit = async (edit: ConfigEdit) => {
+        const result = configEditResultSchema.parse(await handlers.get('config:edit')({}, edit));
+        if (!result.ok) {
+            rejectedSnapshot = result.snapshot;
+            assert.equal(result.snapshot.generation, snapshot.generation);
+            throw new Error(result.error);
+        }
+        return result;
+    };
+    const edit = (next: unknown) => submit({
+        generation: snapshot.generation,
+        patches: configPatches(store!.getCached(), next as Config),
+    });
+    store = new ConfigServiceClass(window) as ConfigService;
 
     assert.deepEqual(await store.get(), getDefaultConfig());
     assert.equal(store.getLoadError(), undefined);
@@ -69,12 +112,72 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
             links: [{plugin: 'constant', kind: 'constant', level: 0.5, enabled: false}],
         });
     });
+    await store.flush();
     const saved = JSON.parse(await readFile(filename, 'utf8'));
     assert.equal(saved.outputs[0].enabled, false);
     assert.equal(saved.outputs[0].links[0].enabled, false);
     const zone = getDefaultLinks()[1]!;
     if (zone.kind !== 'vrchat.sps.socket') throw new Error('Expected socket link');
-    await handlers.get('config:set')({}, {
+    await t.test('edits reply with only their own corrections and never broadcast the config', async () => {
+        const before = broadcasts;
+        const config = store!.getCached();
+        const slider = structuredClone(config);
+        slider.outputs[0]!.links[0]!['level'] = 0.75;
+        assert.deepEqual(configPatches(config, slider), [{
+            op: 'replace',
+            path: ['outputs', 0, 'links', 0, 'level'],
+            value: 0.75,
+        }]);
+        const normalized = {...config, plugins: structuredClone(config.plugins)};
+        normalized.plugins['intiface']!['intifaceAddress'] = 'localhost:12345';
+        const [ack, corrected] = await Promise.all([edit(slider), edit(normalized)]);
+        assert.deepEqual(ack, {ok: true});
+        assert.deepEqual(corrected, {
+            ok: true,
+            corrections: [{op: 'remove', path: ['plugins', 'intiface', 'intifaceAddress']}],
+        });
+        assert.equal(store!.getCached().outputs[0]!.links[0]!['level'], 0.75);
+        assert.equal(broadcasts, before);
+    });
+    await t.test('a list edit can follow an unacknowledged address correction', async () => {
+        const base = store!.getCached();
+        const first = structuredClone(base);
+        first.plugins['vrchat']!['oscProxy'] = ['9123'];
+        const next = structuredClone(first);
+        next.plugins['vrchat']!['oscProxy'] = ['9123', ''];
+        const {generation} = snapshot;
+        await Promise.all([
+            edit(first),
+            submit({generation, patches: configPatches(first, next)}),
+        ]);
+        assert.deepEqual(store!.getCached().plugins['vrchat']!['oscProxy'], ['localhost:9123', '']);
+        await edit(base);
+    });
+    await t.test('a failed disk write broadcasts the live snapshot without rejecting the edit', async t => {
+        const before = broadcasts;
+        const config = store!.getCached();
+        t.mock.method(fs, 'rename', async () => { throw new Error('file locked'); }, {times: 2});
+        const next = structuredClone(config);
+        next.outputs[0]!.links[0]!['level'] = 0.4;
+        assert.deepEqual(await edit(next), {ok: true});
+        await assert.rejects(store!.flush(), /file locked/);
+        assert.equal(await handlers.get('config:open')({}), filename);
+        assert.equal(broadcasts, before + 1);
+        assert.deepEqual(snapshot.config, next);
+        assert.match(String(store!.getSaveError()), /file locked/);
+    });
+    await t.test('opening settings sees live edits before the disk retry', async () => {
+        const next = structuredClone(store!.getCached());
+        next.outputs[0]!.links[0]!['level'] = 0.25;
+        const saving = edit(next);
+        await handlers.get('config:request')({});
+        assert.deepEqual(snapshot.config, next);
+        assert.deepEqual(await saving, {ok: true});
+        assert.ok(store!.getSaveError());
+        await store!.flush();
+        assert.equal(store!.getSaveError(), undefined);
+    });
+    await edit({
         ...store.getCached(),
         outputs: [{
             plugin: 'intiface',
@@ -86,11 +189,12 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
             }],
         }],
     });
+    await store.flush();
     const modes = JSON.parse(await readFile(filename, 'utf8')).outputs[0].links[0];
     assert.deepEqual(modes.plugs, {mode: 'movement', self: true, others: false});
     assert.deepEqual(modes.hands, {mode: 'proximity', self: false, others: true});
     for (const invalid of [true, 'unknown']) {
-        await assert.rejects(() => handlers.get('config:set')({}, {
+        await assert.rejects(() => edit({
             ...store!.getCached(),
             outputs: [{plugin: 'intiface', id: 'invalid', links: [{...zone, hands: {...zone.hands, mode: invalid}}]}],
         }));
@@ -123,17 +227,16 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
             },
         ],
     };
-    await handlers.get('config:set')({}, {
+    await edit({
         ...store!.getCached(),
         plugins: {...store!.getCached().plugins, uninstalled: unknownSettings},
         outputs: [...store!.getCached().outputs, unknownOutput, customOutput],
     });
     await store.mutate(draft => { draft.plugins['vrchat']!['maxLevelParam'] = 'Preserve unknown settings'; });
+    await store.flush();
     assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')).outputs[1], unknownOutput);
     await store.dispose();
-    store = new ConfigServiceClass(
-        {send: () => true},
-    ) as ConfigService;
+    store = new ConfigServiceClass(window) as ConfigService;
     assert.deepEqual((await store.get()).outputs[1], unknownOutput);
     assert.deepEqual(store.getCached().outputs[2], customOutput);
     assert.deepEqual(store.getCached().plugins['uninstalled'], unknownSettings);
@@ -148,27 +251,86 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
         {...zone, mutators: [{kind: 'future-modifier', amount: 2}]},
         {plugin: 'vrchat', kind: 'vrchat.avatarParameter', parameter: 42, mutators: []},
     ]) {
-        await assert.rejects(() => handlers.get('config:set')({}, {
+        await assert.rejects(() => edit({
             ...store!.getCached(),
             outputs: [{plugin: 'intiface', id: 'invalid', links: [invalid]}],
         }));
     }
     const incomplete = structuredClone(store.getCached());
     delete incomplete.plugins['vrchat']!['useOscQuery'];
-    await assert.rejects(() => handlers.get('config:set')({}, incomplete));
+    await assert.rejects(() => edit(incomplete));
     for (const version of [0, 1.5, 2]) {
-        await assert.rejects(() => handlers.get('config:set')({}, {
+        await assert.rejects(() => edit({
             ...store!.getCached(),
             plugins: {...store!.getCached().plugins, audio: {version}},
         }), /config version/);
     }
-    await assert.rejects(() => handlers.get('config:set')({}, {...store!.getCached(), version: 4}), /config version/);
+    await assert.rejects(() => edit({...store!.getCached(), version: 4}), /config version/);
     assert.equal(store.getCached().outputs[0]!.id, 'modes');
+    await t.test('ordinary edits share a generation and apply in order after a reorder', async () => {
+        const {generation} = snapshot;
+        const config = store!.getCached();
+        const reordered = {...config, outputs: [...config.outputs].reverse()};
+        const toggle = (base: Config) => {
+            const next = structuredClone(base);
+            next.outputs[0]!.enabled = true;
+            return submit({generation, patches: configPatches(base, next)});
+        };
+        await Promise.all([
+            edit(reordered),
+            toggle(reordered),
+        ]);
+        assert.equal(snapshot.generation, generation);
+        assert.deepEqual(store!.getCached().outputs.map(output => output.id), reordered.outputs.map(output => output.id));
+        assert.equal(store!.getCached().outputs[0]!.enabled, true);
+        assert.equal(store!.getCached().outputs[2]!.enabled, config.outputs[0]!.enabled);
+    });
+    await t.test('failed edits return the previous snapshot and allow independent settings to save', async () => {
+        const {generation} = snapshot;
+        const config = store!.getCached();
+        const invalid = {...config, outputs: config.outputs.slice(1), version: 4};
+        const independent = structuredClone(config);
+        independent.plugins['vrchat']!['maxLevelParam'] = 'Independent';
+        await Promise.all([
+            assert.rejects(edit(invalid), /config version/),
+            edit(independent),
+        ]);
+        assert.deepEqual(rejectedSnapshot?.config, config);
+        assert.deepEqual(store!.getCached(), independent);
+        assert.equal(snapshot.generation, generation);
+    });
+    await t.test('external changes and live edits survive a conflict until explicit reload', async () => {
+        await store!.flush();
+        const generation = snapshot.generation;
+        const external = JSON.stringify(getDefaultConfig(), null, 4);
+        await writeFile(filename, external);
+        const local = {...store!.getCached(), outputs: []};
+        await edit(local);
+        await assert.rejects(store!.flush(), /changed on disk/);
+        assert.deepEqual(store!.getSaveError(), {changedFile: 'config.json'});
+        assert.deepEqual(store!.getCached(), local);
+        assert.equal(snapshot.generation, generation);
+        assert.equal(await readFile(filename, 'utf8'), external);
+        await handlers.get('config:reload')({});
+        assert.deepEqual(store!.getCached(), getDefaultConfig());
+        assert.equal(snapshot.generation, generation + 1);
+        await assert.rejects(submit({generation, patches: []}), /Settings changed/);
+
+        await writeFile(filename, '{"unfinished":');
+        await edit({...snapshot.config, outputs: [customOutput]});
+        await assert.rejects(store!.flush(), /changed on disk/);
+        await assert.rejects(handlers.get('config:reload')({}), /Failed to load/);
+        assert.ok(store!.getSaveError());
+        assert.deepEqual(store!.getCached().outputs, [customOutput]);
+        assert.equal(await readFile(filename, 'utf8'), '{"unfinished":');
+    });
+    const previousGeneration = snapshot!.generation;
     await handlers.get('config:reset')({});
+    assert.equal(snapshot!.generation, previousGeneration + 1);
     assert.equal(store.getLoadError(), undefined);
     assert.deepEqual(await store.get(), getDefaultConfig());
     assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')), getDefaultConfig());
-    assert.ok(messages.length > 0);
+    assert.deepEqual(snapshot!.config, getDefaultConfig());
     await store.dispose();
     await writeFile(filename, JSON.stringify({
         version: 4,
@@ -207,12 +369,12 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
     assert.deepEqual(await store.get(), getDefaultConfig(), 'reset ignores the removed TXT format');
     await store.dispose();
     await rm(filename);
-    store = new ConfigServiceClass({send: () => true}) as ConfigService;
+    store = new ConfigServiceClass(window) as ConfigService;
     assert.deepEqual(await store.get(), getDefaultConfig(), 'fresh startup also ignores TXT');
     assert.equal(store.getLoadError(), undefined);
 
     const invalid = {...getDefaultConfig(), extraRootSetting: true};
-    await assert.rejects(() => handlers.get('config:set')({}, invalid), /top-level/);
+    await assert.rejects(() => edit(invalid), /top-level/);
     await store.dispose();
     await writeFile(filename, JSON.stringify(invalid));
     store = new ConfigServiceClass({send: () => true}) as ConfigService;
@@ -288,6 +450,7 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
             assert.equal(loaded.plugins['intiface']!['intifaceAddress'], undefined);
             await store!.mutate(draft => { draft.plugins['vrchat']!['maxLevelParam'] = 'Normal save'; });
             await store!.mutate(draft => { draft.plugins = Object.fromEntries(Object.entries(draft.plugins).reverse()); });
+            await store!.flush();
             await load(await readFile(filename, 'utf8'));
             assert.equal(store!.getLoadError(), undefined);
             assert.deepEqual(await readBackups(), [pluginText!, legacyText]);

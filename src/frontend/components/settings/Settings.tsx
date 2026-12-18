@@ -13,16 +13,15 @@ import {
     DialogTitle,
     IconButton,
     Stack,
-    Typography,
 } from "@mui/material";
 import {Close as CloseIcon} from "@mui/icons-material";
 import {invokeIpc} from "../../ipc";
 import {SettingsStatePayload} from "../../../common/application/ipcContract";
+import type {SaveError} from '../../../common/ipcContract';
 import {Config} from "../../../common/application/configTypes";
 import {type PrimitiveAtom, useAtomValue} from "jotai";
 import {selectAtom} from "jotai/utils";
-import {parseConfigResult, parseSettingsStateResult} from '../../settingsValidation';
-import useIpcBackedCache from "./useIpcBackedCache";
+import {useConfig, useSettingsState} from "./useIpcBackedCache";
 import {SettingsStateAtomProvider} from "./SettingsStateAtomContext";
 
 const dataFiles = [
@@ -30,7 +29,10 @@ const dataFiles = [
         id: 'config',
         get label() { return t('config'); },
         get resetLabel() { return t('settings'); },
+        get reloadLabel() { return t('reloadConfig'); },
+        get reloadPrompt() { return t('confirmReload'); },
         filename: 'config.json',
+        reload: () => invokeIpc('config:reload'),
         open: () => invokeIpc('config:open'),
         reset: () => invokeIpc('config:reset'),
     },
@@ -38,33 +40,28 @@ const dataFiles = [
         id: 'backendData',
         get label() { return t('backend'); },
         get resetLabel() { return t('backend'); },
+        get reloadLabel() { return t('reloadHistory'); },
+        get reloadPrompt() { return t('confirmReloadHistory'); },
         filename: 'backendData.json',
+        reload: () => invokeIpc('backendData:reload'),
         open: () => invokeIpc('backendData:open'),
         reset: () => invokeIpc('backendData:reset'),
     },
 ];
 
+type DataFile = (typeof dataFiles)[number];
+type FileAction = 'reload' | 'reset';
+
+function saveErrorText(error: SaveError) {
+    return typeof error === 'string' ? error : t('fileChanged', {file: error.changedFile});
+}
+
 export default function Settings() {
-    const {
-        dataAtom: configAtom,
-        loadError,
-        saveError,
-        saveState,
-    } = useIpcBackedCache<Config>({
-        changeEvent: 'config:changed',
-        requestInvoke: 'config:request',
-        parseResult: parseConfigResult,
-        saveInvoke: 'config:set',
-    });
+    const {dataAtom: configAtom, loadError, editError, configError, historyError} = useConfig();
     const {
         dataAtom: settingsStateAtom,
         loadError: stateLoadError,
-    } = useIpcBackedCache<SettingsStatePayload>({
-        changeEvent: 'settings-state:changed',
-        requestInvoke: 'settings-state:request',
-        parseResult: parseSettingsStateResult,
-        pollMs: 100,
-    });
+    } = useSettingsState();
     const hasConfigData = useAtomValue(React.useMemo(() => selectAtom(configAtom, value => value !== undefined), [configAtom]));
     const hasSettingsStateData = useAtomValue(
         React.useMemo(() => selectAtom(settingsStateAtom, value => value !== undefined), [settingsStateAtom]),
@@ -75,7 +72,36 @@ export default function Settings() {
     const canShowUpdateAction = updateAvailable !== undefined
         && updateAvailable.status !== 'error';
     const [dismissedUpdateKey, setDismissedUpdateKey] = useState<string | undefined>(undefined);
-    const [resetTarget, setResetTarget] = useState<(typeof dataFiles)[number] | undefined>(undefined);
+    const [confirmation, setConfirmation] = useState<{file: DataFile; action: FileAction}>();
+    const [confirmationOpen, setConfirmationOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+    const [actionError, setActionError] = useState<string>();
+    const target = confirmation?.file;
+    const reload = confirmation?.action === 'reload';
+
+    function showConfirmation(file: DataFile, action: FileAction) {
+        setActionError(undefined);
+        setConfirmation({file, action});
+        setConfirmationOpen(true);
+    }
+
+    function closeConfirmation() {
+        if (!busy) setConfirmationOpen(false);
+    }
+
+    async function confirmAction() {
+        if (!confirmationOpen || !confirmation || busy) return;
+        setBusy(true);
+        try {
+            await confirmation.file[confirmation.action]();
+            setConfirmationOpen(false);
+        } catch (error) {
+            setActionError(error instanceof Error ? error.message : String(error));
+        } finally {
+            setBusy(false);
+        }
+    }
+
     const [devToolsUnlocked, setDevToolsUnlocked] = useState(false);
     const devSequenceRef = useRef('');
 
@@ -121,7 +147,7 @@ export default function Settings() {
                                 <Button variant="outlined" onClick={() => file.open()}>
                                     {t('openFile', {file: file.label})}
                                 </Button>
-                                <Button variant="contained" color="error" onClick={() => setResetTarget(file)}>
+                                <Button variant="contained" color="error" onClick={() => showConfirmation(file, 'reset')}>
                                     {t('resetFile', {file: file.label})}
                                 </Button>
                             </Stack>
@@ -131,7 +157,48 @@ export default function Settings() {
 
                 {loadError && <Alert severity="error">{t('loadFailed')}<br/>{loadError}</Alert>}
                 {stateLoadError && <Alert severity="error">{t('stateFailed')}<br/>{stateLoadError}</Alert>}
-                {saveError && <Alert severity="error">{t('saveFailed')}<br/>{saveError}</Alert>}
+                {editError && (
+                    <Alert severity="error">
+                        {t('editFailed')}<br/>{typeof editError === 'string' ? editError : t(editError.key)}
+                    </Alert>
+                )}
+                {(configError || historyError) && (
+                    <Alert severity="error" sx={{overflowWrap: 'anywhere'}}>
+                        <Box sx={{fontWeight: 500}}>{t('unsavedChanges')}</Box>
+                        <Box sx={{typography: 'body2', opacity: 0.8, mt: 0.5}}>
+                            {configError && <div>{saveErrorText(configError)}</div>}
+                            {historyError && <div>{saveErrorText(historyError)}</div>}
+                        </Box>
+                        <Stack
+                            direction="row"
+                            sx={{
+                                mt: 1.25,
+                                gap: 1,
+                                flexWrap: 'wrap',
+                                '& button': {textTransform: 'none'},
+                            }}
+                        >
+                            <Button
+                                size="small"
+                                color="inherit"
+                                variant="outlined"
+                                onClick={() => invokeIpc('storage:retry')}
+                            >
+                                {t('retry')}
+                            </Button>
+                            {dataFiles.map(file => (file.id === 'config' ? configError : historyError) && (
+                                <Button
+                                    key={file.id}
+                                    size="small"
+                                    color="inherit"
+                                    onClick={() => showConfirmation(file, 'reload')}
+                                >
+                                    {file.reloadLabel}
+                                </Button>
+                            ))}
+                        </Stack>
+                    </Alert>
+                )}
                 {hasSettingsStateData && updateAvailable && dismissedUpdateKey !== `${updateAvailable.status}:${updateAvailable.version ?? ''}:${updateAvailable.downloadUrl ?? ''}` && (
                     <Alert
                         severity={updateAvailable.status === 'error' ? 'error' : 'warning'}
@@ -192,52 +259,34 @@ export default function Settings() {
                 )}
             </Stack>
 
-            <Box
-                sx={{
-                    position: 'fixed',
-                    top: 12,
-                    right: 12,
-                    px: 1.25,
-                    py: 0.75,
-                    borderRadius: 1,
-                    bgcolor: 'success.light',
-                    border: 1,
-                    borderColor: 'success.main',
-                    color: 'success.dark',
-                    opacity: (saveState === 'saving' || saveState === 'saved') ? 1 : 0,
-                    pointerEvents: 'none',
-                    transition: 'opacity 0.2s ease',
-                }}
-            >
-                {saveState === 'saving' ? t('saving') : t('saved')}
-            </Box>
-
             <Dialog
-                open={resetTarget !== undefined}
-                onClose={() => setResetTarget(undefined)}
-                aria-labelledby="reset-config-title"
-                aria-describedby="reset-config-description"
+                open={confirmationOpen}
+                onClose={closeConfirmation}
+                slotProps={{transition: {onExited: () => setConfirmation(undefined)}}}
+                aria-labelledby="file-action-title"
+                aria-describedby="file-action-description"
             >
-                <DialogTitle id="reset-config-title">{t('confirmReset', {label: resetTarget?.resetLabel ?? ''})}</DialogTitle>
+                <DialogTitle id="file-action-title">
+                    {reload ? target?.reloadLabel : t('confirmReset', {label: target?.resetLabel ?? ''})}
+                </DialogTitle>
                 <DialogContent>
-                    <DialogContentText id="reset-config-description">
-                        {t('overwrite', {
-                            file: resetTarget?.filename ?? '',
-                            label: resetTarget?.resetLabel ?? '',
+                    <DialogContentText id="file-action-description">
+                        {reload ? target?.reloadPrompt : t('overwrite', {
+                            file: target?.filename ?? '',
+                            label: target?.resetLabel ?? '',
                         })}
                     </DialogContentText>
+                    {actionError && <Alert severity="error" sx={{mt: 2, overflowWrap: 'anywhere'}}>{actionError}</Alert>}
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setResetTarget(undefined)}>{t('cancel')}</Button>
+                    <Button autoFocus disabled={busy} onClick={closeConfirmation}>{t('cancel')}</Button>
                     <Button
                         color="error"
                         variant="contained"
-                        onClick={async () => {
-                            await resetTarget?.reset();
-                            setResetTarget(undefined);
-                        }}
+                        disabled={busy}
+                        onClick={confirmAction}
                     >
-                        {t('reset')}
+                        {reload ? target?.reloadLabel : t('reset')}
                     </Button>
                 </DialogActions>
             </Dialog>

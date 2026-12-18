@@ -29,22 +29,29 @@ export const settingsStateSchema = z.object({
 });
 export type SettingsStatePayload = z.infer<typeof settingsStateSchema>;
 
-export interface IpcInvokeMap<TConfig = unknown> {
+export interface IpcInvokeMap<TEdit = unknown, TEditResult = unknown> {
     'app:version': {args: []; result: string};
     'updater:install': {args: []; result: void};
     'config:request': {args: []; result: void};
     'config:reset': {args: []; result: void};
+    'config:reload': {args: []; result: void};
+    'storage:request': {args: []; result: void};
+    'storage:retry': {args: []; result: void};
     'config:open': {args: []; result: string};
     'backendData:reset': {args: []; result: void};
+    'backendData:reload': {args: []; result: void};
     'backendData:open': {args: []; result: string};
     'settings-state:request': {args: []; result: void};
-    'config:set': {args: [TConfig]; result: void};
+    'config:edit': {args: [TEdit]; result: TEditResult};
     'log:history': {args: []; result: string[]};
 }
+
+export type SaveError = string | {changedFile: string};
 
 export interface IpcEventMap<TConfig = unknown, TSettings extends SettingsStatePayload = SettingsStatePayload> {
     'log:line': [string];
     'config:changed': [Result<TConfig>];
+    'storage:changed': [configError: SaveError | undefined, historyError: SaveError | undefined];
     'settings-state:changed': [Result<TSettings>];
 }
 

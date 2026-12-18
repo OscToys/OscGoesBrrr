@@ -1,191 +1,168 @@
-import {useCallback, useEffect, useRef, useState} from "react";
-import {replaceEqualDeep} from "@tanstack/query-core";
-import {invokeIpc, onIpc} from "../../ipc";
-import {Result} from "../../../common/result";
-import {atom, type PrimitiveAtom, useStore} from "jotai";
-import {freeze} from "immer";
+import {useEffect, useRef, useState} from 'react';
+import {replaceEqualDeep} from '@tanstack/query-core';
+import {atom, useStore} from 'jotai';
+import {applyPatches, freeze} from 'immer';
+import type {Config} from '../../../common/application/configTypes';
+import type {SettingsStatePayload} from '../../../common/application/ipcContract';
+import type {SaveError} from '../../../common/ipcContract';
+import {
+    configEditResultSchema,
+    configPatches,
+    type ConfigSnapshot,
+} from '../../../common/application/configEdits';
+import {invokeIpc, onIpc} from '../../ipc';
+import {parseConfigResult, parseSettingsStateResult} from '../../settingsValidation';
 
-type ChangeEventChannel = 'config:changed' | 'settings-state:changed';
-type RequestInvokeChannel = 'config:request' | 'settings-state:request';
-type SaveInvokeChannel = 'config:set';
-type SaveState = 'idle' | 'saving' | 'saved' | 'error';
-
-interface Params<T> {
-    changeEvent: ChangeEventChannel;
-    requestInvoke: RequestInvokeChannel;
-    parseResult: (raw: unknown) => Result<T>;
-    saveInvoke?: SaveInvokeChannel;
-    pollMs?: number;
+function message(error: unknown) {
+    return error instanceof Error ? error.message : String(error);
 }
 
-interface IpcBackedCacheResult<T> {
-    dataAtom: PrimitiveAtom<T | undefined>;
-    loadError: string | undefined;
-    saveError: string | undefined;
-    saveState: SaveState;
-}
-
-/**
- * Bridges IPC-backed backend state into a local Jotai atom with safe save semantics.
- *
- * Why this hook exists:
- * - Components should consume a single atom shape (`T | undefined`) without knowing IPC details.
- * - UI edits should feel immediate and not be overwritten by transient remote timing during saves.
- * - Backend writes must be serialized so concurrent local edits do not create overlapping save calls.
- *
- * Main flow blocks:
- * 1) Remote ingest: listen to `<changeEvent>`, parse payloads, and apply them into the atom.
- * 2) Structural sharing: use `replaceEqualDeep` to preserve unchanged references and reduce rerenders.
- * 3) Save queue: coalesce local edits while one save is in flight, then flush latest queued value.
- * 4) Remote buffering while saving: hold incoming remote data until save finishes, then reconcile once.
- * 5) Echo guard: skip save-triggering for atom writes that originated from remote application.
- */
-export default function useIpcBackedCache<T>({
-    changeEvent,
-    requestInvoke,
-    parseResult,
-    saveInvoke,
-    pollMs,
-}: Params<T>): IpcBackedCacheResult<T> {
+export function useConfig() {
     const store = useStore();
-    const [loadError, setLoadError] = useState<string | undefined>(undefined);
-    const [saveError, setSaveError] = useState<string | undefined>(undefined);
-    const [saveState, setSaveState] = useState<SaveState>('idle');
-    const savedTimerRef = useRef<number | undefined>(undefined);
-    const dataAtomRef = useRef<PrimitiveAtom<T | undefined>>(atom<T | undefined>(undefined));
-    const isApplyingRemoteRef = useRef(false);
-    const isSavingRef = useRef(false);
-    const queuedLocalRef = useRef<T | undefined>(undefined);
-    const pendingRemoteRef = useRef<T | undefined>(undefined);
-    const dataAtom = dataAtomRef.current;
+    const dataAtom = useRef(atom<Config | undefined>(undefined)).current;
+    const [loadError, setLoadError] = useState<string>();
+    const [editError, setEditError] = useState<string | {key: 'settingsChanged'}>();
+    const [configError, setConfigError] = useState<SaveError>();
+    const [historyError, setHistoryError] = useState<SaveError>();
 
-    // Save-status helper: ensures only one "Saved" visibility timer exists at a time.
-    const clearSavedTimer = useCallback(() => {
-        if (savedTimerRef.current !== undefined) {
-            window.clearTimeout(savedTimerRef.current);
-            savedTimerRef.current = undefined;
-        }
-    }, []);
-
-    // Remote -> atom application path with structural sharing and save-echo suppression.
-    const applyRemoteData = useCallback((next: T | undefined) => {
-        if (next === undefined) return;
-        const current = store.get(dataAtom);
-        const merged = freeze(replaceEqualDeep(current, next), true);
-        if (merged === current) return;
-        isApplyingRemoteRef.current = true;
-        store.set(dataAtom, merged);
-        isApplyingRemoteRef.current = false;
-    }, [dataAtom, store]);
-
-    // Active request path used by initial load and optional polling.
-    const requestData = useCallback(async () => {
-        try {
-            await invokeIpc(requestInvoke);
-        } catch (e) {
-            setLoadError(e instanceof Error ? e.message : String(e));
-        }
-    }, [requestInvoke]);
-
-    // Remote ingest subscription:
-    // - parse incoming payloads
-    // - buffer while saving to avoid stale-overwrite during in-flight local commit
-    // - otherwise apply immediately to atom
     useEffect(() => {
-        const off = onIpc(changeEvent, (rawResult) => {
+        let latest: ConfigSnapshot | undefined;
+        let displayed: Config | undefined;
+        let pending = 0;
+        let replies = Promise.resolve();
+        let failed = false;
+        let needsSnapshot = false;
+        let disposed = false;
+
+        function displayCommitted() {
+            if (!latest || disposed) return;
+            displayed = freeze(replaceEqualDeep(store.get(dataAtom), latest.config), true);
+            latest.config = displayed;
+            store.set(dataAtom, displayed);
+        }
+
+        function request() {
+            void invokeIpc('config:request').catch(error => setLoadError(message(error)));
+        }
+
+        function loadSnapshot(snapshot: ConfigSnapshot) {
+            if (latest && snapshot.generation < latest.generation) return;
+            if (snapshot.generation !== latest?.generation) {
+                // A reset or reload supersedes all edits from the previous generation.
+                pending = 0;
+                replies = Promise.resolve();
+                setEditError(undefined);
+            } else if (pending) {
+                // A disk failure snapshot can already include edits whose replies are in flight.
+                return;
+            }
+            needsSnapshot = false;
+            latest = snapshot;
+            setLoadError(undefined);
+            displayCommitted();
+        }
+
+        const offStorage = onIpc('storage:changed', (config, history) => {
+            setConfigError(config);
+            setHistoryError(history);
+        });
+        void invokeIpc('storage:request').catch(error => setEditError(message(error)));
+
+        const off = onIpc('config:changed', raw => {
             try {
-                const result = parseResult(rawResult);
-                if (!result.ok) return setLoadError(String(result.error));
-                setLoadError(undefined);
-                if (isSavingRef.current) {
-                    pendingRemoteRef.current = result.data;
+                const result = parseConfigResult(raw);
+                if (!result.ok) return setLoadError(result.error);
+                loadSnapshot(result.data);
+            } catch (error) {
+                setLoadError(message(error));
+            }
+        });
+
+        const unsubscribe = store.sub(dataAtom, () => {
+            const next = store.get(dataAtom);
+            if (!latest || !displayed || !next || next === displayed) return;
+            const base = displayed;
+            const patches = configPatches(base, next);
+            displayed = next;
+            if (!patches.length) return;
+
+            const {generation} = latest;
+            if (pending++ === 0) failed = false;
+            // Send immediately, but reconcile replies in edit order even if IPC completes out of order.
+            const response = invokeIpc('config:edit', {generation, patches}).then(
+                result => ({result}),
+                error => ({error}),
+            );
+            replies = replies.then(async () => {
+                const reply = await response;
+                if (disposed || generation !== latest?.generation) return;
+                try {
+                    if ('error' in reply) throw reply.error;
+                    const result = configEditResultSchema.parse(reply.result);
+                    if (!result.ok) {
+                        if (result.snapshot.generation > generation) return loadSnapshot(result.snapshot);
+                        if (!failed) {
+                            setEditError(result.snapshot.generation === generation ? result.error : {key: 'settingsChanged'});
+                        }
+                        failed = true;
+                        if (result.snapshot.generation === generation) latest = result.snapshot;
+                    } else {
+                        // A correction or failure may have changed the base of this optimistic edit.
+                        const saved = latest.config === base ? next : applyPatches(latest.config, patches);
+                        latest.config = result.corrections ? applyPatches(saved, result.corrections) : saved;
+                    }
+                } catch (error) {
+                    // Only a broken IPC exchange leaves us without an authoritative response.
+                    setEditError(message(error));
+                    failed = true;
+                    needsSnapshot = true;
+                }
+                pending--;
+                if (pending) return;
+                if (needsSnapshot) {
+                    request();
                     return;
                 }
-                applyRemoteData(result.data);
-            } catch (e) {
-                setLoadError(e instanceof Error ? e.message : String(e));
-            }
+                displayCommitted();
+                if (!failed) setEditError(undefined);
+            });
         });
-        void requestData();
-        if (!pollMs) {
-            return () => {
-                off();
-            };
-        }
-        const pollTimer = window.setInterval(() => {
-            void requestData();
-        }, pollMs);
+        request();
         return () => {
-            window.clearInterval(pollTimer);
+            disposed = true;
+            unsubscribe();
+            offStorage();
             off();
         };
-    }, [applyRemoteData, changeEvent, parseResult, pollMs, requestData]);
+    }, [dataAtom, store]);
 
-    // Cleanup saved-indicator timer on unmount.
+    return {dataAtom, loadError, editError, configError, historyError};
+}
+
+export function useSettingsState() {
+    const store = useStore();
+    const dataAtom = useRef(atom<SettingsStatePayload | undefined>(undefined)).current;
+    const [loadError, setLoadError] = useState<string>();
     useEffect(() => {
-        return () => {
-            clearSavedTimer();
-        };
-    }, [clearSavedTimer]);
-
-    // Visual save completion indicator state machine helper.
-    const showSaved = useCallback(() => {
-        clearSavedTimer();
-        setSaveState('saved');
-        savedTimerRef.current = window.setTimeout(() => {
-            setSaveState('idle');
-            savedTimerRef.current = undefined;
-        }, 1300);
-    }, [clearSavedTimer]);
-
-    // Local edit -> serialized backend persistence:
-    // - coalesce local edits while saving
-    // - flush latest queued value(s) sequentially
-    // - after each save, reconcile at most one buffered remote payload
-    const persistData = useCallback(async (nextData: T) => {
-        if (!saveInvoke) return;
-        queuedLocalRef.current = nextData;
-        if (isSavingRef.current) return;
-        while (queuedLocalRef.current !== undefined) {
-            const currentSave = queuedLocalRef.current;
-            queuedLocalRef.current = undefined;
-            isSavingRef.current = true;
-            clearSavedTimer();
-            setSaveError(undefined);
-            setSaveState('saving');
+        const off = onIpc('settings-state:changed', raw => {
             try {
-                await invokeIpc(saveInvoke, currentSave as never);
-                showSaved();
-            } catch (e) {
-                setSaveError(e instanceof Error ? e.message : String(e));
-                setSaveState('error');
-            } finally {
-                isSavingRef.current = false;
-                if (pendingRemoteRef.current !== undefined) {
-                    const nextRemote = pendingRemoteRef.current;
-                    pendingRemoteRef.current = undefined;
-                    applyRemoteData(nextRemote);
-                }
+                const result = parseSettingsStateResult(raw);
+                if (!result.ok) return setLoadError(result.error);
+                setLoadError(undefined);
+                store.set(dataAtom, previous => freeze(replaceEqualDeep(previous, result.data), true));
+            } catch (error) {
+                setLoadError(message(error));
             }
-        }
-    }, [applyRemoteData, clearSavedTimer, saveInvoke, showSaved]);
-
-    // Subscribe to atom writes for persistence (save-enabled mode only).
-    // Writes originating from `applyRemoteData` are ignored by the echo guard.
-    useEffect(() => {
-        if (!saveInvoke) return;
-        return store.sub(dataAtom, () => {
-            const nextData = store.get(dataAtom);
-            if (nextData === undefined) return;
-            if (isApplyingRemoteRef.current) return;
-            void persistData(nextData);
         });
-    }, [dataAtom, persistData, saveInvoke, store]);
-
-    return {
-        dataAtom,
-        loadError,
-        saveError,
-        saveState,
-    };
+        const request = () => {
+            void invokeIpc('settings-state:request').catch(error => setLoadError(message(error)));
+        };
+        request();
+        const timer = window.setInterval(request, 100);
+        return () => {
+            off();
+            window.clearInterval(timer);
+        };
+    }, [dataAtom, store]);
+    return {dataAtom, loadError};
 }

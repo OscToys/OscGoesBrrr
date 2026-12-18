@@ -110,10 +110,9 @@ export function getDefaultLinks(): ZoneLink[] {
 }
 
 export function normalizeConfig(draft: Draft<VrchatConfig>, source: 'load' | 'mutate'): void {
-    draft.oscProxy = draft.oscProxy.map(target => {
+    draft.oscProxy.forEach((target, index) => {
         const normalized = normalizeAddress(target, 0, true) ?? '';
-        if (normalized === 'localhost:9000' || normalized === 'localhost:9001') return '';
-        return normalized;
+        draft.oscProxy[index] = normalized === 'localhost:9000' || normalized === 'localhost:9001' ? '' : normalized;
     });
     if (source === 'load') draft.oscProxy = draft.oscProxy.filter(target => target !== '');
 }

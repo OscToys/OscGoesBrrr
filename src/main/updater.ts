@@ -107,7 +107,6 @@ export default class Updater {
                     } else {
                         child_process.spawn(localPath, { detached: true, stdio: 'ignore' });
                     }
-                    app.exit(0);
                 };
                 this.availableUpdate = {
                     version: updates.latestVersion,
@@ -130,7 +129,10 @@ export default class Updater {
         if (!this.pendingInstallAction) {
             throw new Error("Update is not ready to install yet");
         }
-        this.pendingInstallAction();
+        // Wait for the normal shutdown flush before starting the installer.
+        app.once('will-quit', this.pendingInstallAction);
+        this.pendingInstallAction = undefined;
+        app.quit();
     }
 }
 
