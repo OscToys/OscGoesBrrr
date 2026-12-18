@@ -1,7 +1,8 @@
-export type OutputControlType = 'linear' | 'vibrate' | 'rotate';
+const outputControlTypes = ['linear', 'vibrate', 'rotate'] as const;
+export type OutputControlType = typeof outputControlTypes[number];
 
 export function isOutputControlType(type: string): type is OutputControlType {
-    return type === 'linear' || type === 'vibrate' || type === 'rotate';
+    return outputControlTypes.some(control => control === type);
 }
 
 /** A controllable output, independent of its transport or device integration. */

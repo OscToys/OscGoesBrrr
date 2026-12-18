@@ -5,7 +5,7 @@ import VrchatSettingsSection from './VrchatSettingsSection';
 import VrchatLinkEditor from './VrchatLinkEditor';
 import AvatarParams from './AvatarParams';
 import {summarizeLink} from './LinkSummary';
-import {getDefaultLinks, isVrchatLink, PLUGIN_ID} from '../shared/config';
+import {getDefaultLinks, isVrchatLink, PLUGIN_ID, type ZoneLink} from '../shared/config';
 
 const modifiers: LinkDefinition['modifiers'] = {
     kinds: ['scale', 'deadZone'],
@@ -13,11 +13,16 @@ const modifiers: LinkDefinition['modifiers'] = {
     set: (link, mutators) => isVrchatLink(link) ? {...link, mutators} : link,
 };
 
-const zoneLabels = ['spsPlugs', 'spsSockets', 'spsTouch'] as const;
+const zoneLabels = {
+    'vrchat.sps.plug': 'spsPlugs',
+    'vrchat.sps.socket': 'spsSockets',
+    'vrchat.sps.touch': 'spsTouch',
+} as const satisfies Record<ZoneLink['kind'], string>;
+
 const links: LinkDefinition[] = getDefaultLinks().map((link, index) => ({
     plugin: PLUGIN_ID,
     kind: link.kind,
-    get label() { return t(zoneLabels[index]!); },
+    get label() { return t(zoneLabels[link.kind]); },
     order: index,
     create: () => structuredClone(link),
     summary: summarizeLink,

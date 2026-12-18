@@ -1,7 +1,7 @@
-import typia from 'typia';
-import type {Config} from '../common/application/configTypes';
-import type {SettingsStatePayload} from '../common/application/ipcContract';
-import type {Result} from '../common/result';
+import {z} from 'zod';
+import {resultSchema} from '../common/result';
+import {configSchema} from '../common/application/configTypes';
+import {settingsSchema} from '../common/application/settingsValidation';
 
-export const parseConfigResult = (raw: unknown) => typia.assert<Result<Config>>(raw);
-export const parseSettingsStateResult = (raw: unknown) => typia.assert<Result<SettingsStatePayload>>(raw);
+export const parseConfigResult = resultSchema(configSchema, z.string()).parse;
+export const parseSettingsStateResult = resultSchema(settingsSchema, z.string()).parse;

@@ -6,7 +6,7 @@ import type {PluginContext} from '../../../main/plugins/PluginContext';
 import OscConnection, {type OscValue} from './OscConnection';
 import AvatarZone, {type AvatarZoneType} from './AvatarZone';
 import type {OutputLink} from '../../../common/configTypes';
-import {getSettings, isVrchatLink, PLUGIN_ID} from '../shared/config';
+import {getSettings, isVrchatLink, isZoneLink, PLUGIN_ID} from '../shared/config';
 import type {InputSample} from '../../../main/routing';
 import type {LinkInputResolver} from '../../../main/plugins/linkInputs';
 
@@ -26,7 +26,7 @@ export function resolveVrchatLink(
         const value = typeof raw === 'number' ? raw : raw === true ? 1 : 0;
         return [{id: `${index}/${parameter}`, value}];
     }
-    if (link.kind !== 'vrchat.sps.plug' && link.kind !== 'vrchat.sps.socket' && link.kind !== 'vrchat.sps.touch') return undefined;
+    if (!isZoneLink(link)) return undefined;
     const eyeHeight = parameters.get('EyeHeightAsMeters');
     // Native contact velocity is world-space. Preserve the old sensitivity at 1.5 m.
     const velocityScale = typeof eyeHeight === 'number' && Number.isFinite(eyeHeight) && eyeHeight > 0
@@ -96,7 +96,7 @@ export default class VrchatPlugin extends Plugin {
             const type = parts[1];
             const id = parts[2];
             const contact = parts.slice(3).join('/');
-            if (!type || !id || !contact || !['Plug', 'Socket', 'Pen', 'Orf', 'Touch'].includes(type)) return;
+            if (!type || !id || !contact) return;
             this.addContact(`${isTps}__${type}__${id}`, type, id, isTps, contact, value);
         }
         if (parts[0] === 'VFH' && parts[1] === 'Zone') {
@@ -116,10 +116,10 @@ export default class VrchatPlugin extends Plugin {
         contact: string,
         value: OscValue,
     ) {
+        const format = decodeZoneFormat(type);
+        if (!format) return;
         let zone = this.zones.get(key);
         if (!zone) {
-            const format = decodeZoneFormat(type);
-            if (!format) return;
             zone = new AvatarZone(format.type, id, isTps, format.advancedDepth);
             this.zones.set(key, zone);
         }

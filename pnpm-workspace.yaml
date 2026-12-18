@@ -1,7 +1,4 @@
 minimumReleaseAge: 10080
-minimumReleaseAgeExclude:
-  - '@ttsc/*'
-  - ttsc
 allowBuilds:
   '@parcel/watcher': false
   '@serialport/bindings-cpp': false

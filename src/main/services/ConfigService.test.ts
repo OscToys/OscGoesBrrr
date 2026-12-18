@@ -5,7 +5,6 @@ import fs, {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {createServer} from 'vite';
-import typiaPlugin from '../../../scripts/typiaPlugin.js';
 import type * as Configuration from '../../common/application/configuration';
 import {getDefaultLinks} from '../../plugins/vrchat/shared/config';
 import type ConfigService from './ConfigService';
@@ -38,7 +37,6 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
                     `;
                 },
             },
-            typiaPlugin(path.resolve('src/main/tsconfig.typia.json')),
         ],
     });
     let store: ConfigService | undefined;
@@ -47,7 +45,6 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
         await server.close();
         await rm(directory, {recursive: true, force: true});
     });
-    // Load with the real typia transform, rather than mocking validation or the errno guard.
     const {default: ConfigServiceClass} = await server.ssrLoadModule('/src/main/services/ConfigService.ts');
     const {getDefaultConfig} = await server.ssrLoadModule('/src/common/application/configuration.ts') as typeof Configuration;
     const {handlers} = await server.ssrLoadModule('electron');
@@ -111,10 +108,25 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
     const unhandledLink = {plugin: 'vrchat', kind: 'vrchat.future', mutators: {private: ['opaque', 42]}};
     const unknownOutput = {plugin: 'uninstalled', id: 'modes', links: [unknownLink, unhandledLink], pluginOptions: {keep: true}};
     const unknownSettings = {version: 27, private: {keep: ['opaque', 42]}};
+    const customOutput = {
+        plugin: 'intiface',
+        id: 'custom',
+        updatesPerSecond: 0.25,
+        linear: {min: -1.5, max: 2, restingTime: 0, extra: 'preserve'},
+        links: [
+            {plugin: 'constant', kind: 'constant', level: 1.25, extra: 42},
+            {plugin: 'audio', kind: 'systemAudio', mutators: [{kind: 'scale', scale: -2}]},
+            {
+                ...zone,
+                hands: {...zone.hands, extra: true},
+                mutators: [{kind: 'deadZone', level: 3, extra: false}],
+            },
+        ],
+    };
     await handlers.get('config:set')({}, {
         ...store!.getCached(),
         plugins: {...store!.getCached().plugins, uninstalled: unknownSettings},
-        outputs: [...store!.getCached().outputs, unknownOutput],
+        outputs: [...store!.getCached().outputs, unknownOutput, customOutput],
     });
     await store.mutate(draft => { draft.plugins['vrchat']!['maxLevelParam'] = 'Preserve unknown settings'; });
     assert.deepEqual(JSON.parse(await readFile(filename, 'utf8')).outputs[1], unknownOutput);
@@ -123,6 +135,7 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
         {send: () => true},
     ) as ConfigService;
     assert.deepEqual((await store.get()).outputs[1], unknownOutput);
+    assert.deepEqual(store.getCached().outputs[2], customOutput);
     assert.deepEqual(store.getCached().plugins['uninstalled'], unknownSettings);
     assert.equal(store.getLoadError(), undefined);
     for (const invalid of [

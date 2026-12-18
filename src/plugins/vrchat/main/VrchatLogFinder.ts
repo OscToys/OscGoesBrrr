@@ -7,19 +7,14 @@ import fsPlain from "fs";
 import LoggerService from "../../../main/services/LoggerService";
 import ConfigService from "../../../main/services/ConfigService";
 import VdfParser from "vdf-parser";
-import typia from "typia";
+import {z} from 'zod';
 import {getSettings} from '../shared/config';
 
-interface SteamLibraryFolders {
-    libraryfolders: {
-        [index: string]: {
-            path: string;
-            apps: {
-                [index: string]: string;
-            };
-        }
-    }
-}
+const librarySchema = z.object({
+    path: z.string(),
+    apps: z.record(z.string(), z.string()),
+});
+const steamFoldersSchema = z.object({libraryfolders: z.record(z.string(), librarySchema)});
 
 /** Finds and keeps track of the local VRChat OSCQ service address */
 @Service()
@@ -76,7 +71,7 @@ export default class VrchatLogFinder {
         try {
             this.logger.log(`Trying ${libraryFoldersPath}...`);
             const libraryFolders = await fs.readFile(libraryFoldersPath, {encoding: "utf-8"});
-            const libraryFoldersParsed = typia.assert<SteamLibraryFolders>(VdfParser.parse(libraryFolders, { types: false, arrayify: true }));
+            const libraryFoldersParsed = steamFoldersSchema.parse(VdfParser.parse(libraryFolders, { types: false, arrayify: true }));
             const libraries = Object.values(libraryFoldersParsed.libraryfolders);
             const targetLibraries = libraries.filter((library) => Object.keys(library.apps).includes("438100"));
             if (targetLibraries.length > 0) {

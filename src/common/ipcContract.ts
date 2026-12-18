@@ -1,24 +1,33 @@
-import {Result} from "./result";
+import {z} from 'zod';
+import type {Result} from './result';
 
-export interface OutputDeviceInfo {
-    plugin: string;
-    id: string;
-    name: string;
-    connected: boolean;
-    showLinearActuatorOptions: boolean;
-    supportsLinearPreference: boolean;
-    currentLevel: number;
-    lastLinkValues: number[];
-}
+// IPC preserves non-finite samples, so one overflow shouldn't invalidate the settings snapshot.
+const telemetryNumber = z.custom<number>(value => typeof value === 'number');
 
-export interface SettingsStatePayload {
-    outputs: OutputDeviceInfo[];
-    updateAvailable?: {
-        version?: string;
-        downloadUrl?: string;
-        status: 'downloading' | 'installIpc' | 'download' | 'error';
-    };
-}
+const outputDeviceSchema = z.object({
+    plugin: z.string(),
+    id: z.string(),
+    name: z.string(),
+    connected: z.boolean(),
+    showLinearActuatorOptions: z.boolean(),
+    supportsLinearPreference: z.boolean(),
+    currentLevel: telemetryNumber,
+    lastLinkValues: z.array(telemetryNumber),
+});
+export type OutputDeviceInfo = z.infer<typeof outputDeviceSchema>;
+
+const availableUpdateSchema = z.object({
+    version: z.string().optional(),
+    downloadUrl: z.string().optional(),
+    status: z.enum(['downloading', 'installIpc', 'download', 'error']),
+});
+export type AvailableUpdateInfo = z.infer<typeof availableUpdateSchema>;
+
+export const settingsStateSchema = z.object({
+    outputs: z.array(outputDeviceSchema),
+    updateAvailable: availableUpdateSchema.optional(),
+});
+export type SettingsStatePayload = z.infer<typeof settingsStateSchema>;
 
 export interface IpcInvokeMap<TConfig = unknown> {
     'app:version': {args: []; result: string};

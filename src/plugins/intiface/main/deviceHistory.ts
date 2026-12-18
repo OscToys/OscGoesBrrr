@@ -1,14 +1,13 @@
-import type {IntifaceDeviceFeatureSelection} from './IntifaceProtocol';
+import {z} from 'zod';
+import {selectionSchema} from './IntifaceProtocol';
 import type {DeviceHistoryItem} from '../../../main/services/backendDataTypes';
 
-export interface IntifaceDeviceHistoryData {
-    intiface: IntifaceDeviceFeatureSelection;
-}
+export const historySchema = z.object({intiface: selectionSchema});
+export type IntifaceDeviceHistoryData = z.infer<typeof historySchema>;
+type IntifaceHistoryFields = typeof historySchema.shape;
 
 declare module '../../../main/plugins/deviceHistory' {
-    interface PluginDeviceHistoryData {
-        intiface?: IntifaceDeviceFeatureSelection;
-    }
+    interface PluginHistoryFields extends IntifaceHistoryFields {}
 }
 
 export function isIntifaceDeviceHistory(

@@ -1,17 +1,25 @@
 import type {Draft} from 'immer';
-import type {InputModifier, OutputLink, OutputLinkFilter} from '../../../common/configTypes';
-import type {Config, PluginConfig} from '../../../common/application/configTypes';
+import {z} from 'zod';
+import {
+    type Config,
+    filterSchema,
+    modifierSchema,
+    type OutputLink,
+    outputLinkSchema,
+    pluginConfigSchema,
+} from '../../../common/application/configTypes';
 import {normalizeAddress} from '../../../common/normalizeAddress';
 import {registerPluginConfiguration} from '../../../common/application/pluginConfiguration';
 
-export type InteractionMode = 'off' | 'movement' | 'proximity';
 export const PLUGIN_ID = 'vrchat';
 
-export interface InteractionConfig {
-    mode: InteractionMode;
-    self: boolean;
-    others: boolean;
-}
+const interactionSchema = z.object({
+    mode: z.enum(['off', 'movement', 'proximity']),
+    self: z.boolean(),
+    others: z.boolean(),
+});
+export type InteractionConfig = z.infer<typeof interactionSchema>;
+export type InteractionMode = InteractionConfig['mode'];
 
 export function createInteraction(self: boolean, others: boolean, mode: InteractionMode = 'movement'): InteractionConfig {
     return {mode: self || others ? mode : 'off', self, others: others || !self};
@@ -27,56 +35,43 @@ export function setInteractionParty(
     return next;
 }
 
-export interface OutputLinkVrchatSpsPlug extends OutputLink {
-    kind: 'vrchat.sps.plug';
-    filter: OutputLinkFilter;
-    hands: InteractionConfig;
-    sockets: InteractionConfig;
-    plugs: InteractionConfig;
-    mutators: InputModifier[];
-}
-export interface OutputLinkVrchatSpsSocket extends OutputLink {
-    kind: 'vrchat.sps.socket';
-    filter: OutputLinkFilter;
-    hands: InteractionConfig;
-    plugs: InteractionConfig;
-    sockets: InteractionConfig;
-    mutators: InputModifier[];
-}
-export interface OutputLinkVrchatTouch extends OutputLink {
-    kind: 'vrchat.sps.touch';
-    filter: OutputLinkFilter;
-    hands: InteractionConfig;
-    mutators: InputModifier[];
-}
-export interface OutputLinkVrchatAvatarParameter extends OutputLink {
-    kind: 'vrchat.avatarParameter';
-    parameter: string;
-    mutators: InputModifier[];
-}
-export type VrchatLink =
-    | OutputLinkVrchatSpsPlug
-    | OutputLinkVrchatSpsSocket
-    | OutputLinkVrchatTouch
-    | OutputLinkVrchatAvatarParameter;
+const linkSchema = outputLinkSchema.extend({mutators: z.array(modifierSchema)});
+const zoneSchema = linkSchema.extend({filter: filterSchema, hands: interactionSchema});
+const spsSchema = zoneSchema.extend({plugs: interactionSchema, sockets: interactionSchema});
+const plugSchema = spsSchema.extend({kind: z.literal('vrchat.sps.plug')});
+const socketSchema = spsSchema.extend({kind: z.literal('vrchat.sps.socket')});
+const touchSchema = zoneSchema.extend({kind: z.literal('vrchat.sps.touch')});
+const parameterSchema = linkSchema.extend({
+    kind: z.literal('vrchat.avatarParameter'),
+    parameter: z.string(),
+});
+const zoneSchemas = [plugSchema, socketSchema, touchSchema] as const;
+export const vrchatLinkSchema = z.discriminatedUnion('kind', [...zoneSchemas, parameterSchema]);
+const linkKinds = new Set<string>(vrchatLinkSchema.options.map(schema => schema.shape.kind.value));
+const zoneKinds = new Set<string>(zoneSchemas.map(schema => schema.shape.kind.value));
+export type OutputLinkVrchatSpsPlug = z.infer<typeof plugSchema>;
+export type OutputLinkVrchatSpsSocket = z.infer<typeof socketSchema>;
+export type OutputLinkVrchatTouch = z.infer<typeof touchSchema>;
+export type OutputLinkVrchatAvatarParameter = z.infer<typeof parameterSchema>;
+export type VrchatLink = z.infer<typeof vrchatLinkSchema>;
 
 export function isVrchatLink(link: OutputLink): link is VrchatLink {
-    return link.plugin === PLUGIN_ID && (link.kind === 'vrchat.avatarParameter' || link.kind === 'vrchat.sps.plug'
-        || link.kind === 'vrchat.sps.socket' || link.kind === 'vrchat.sps.touch');
+    return link.plugin === PLUGIN_ID && linkKinds.has(link.kind);
 }
 
-export type ZoneLink = OutputLinkVrchatSpsPlug | OutputLinkVrchatSpsSocket | OutputLinkVrchatTouch;
+export type ZoneLink = z.infer<typeof zoneSchemas[number]>;
 
 export function isZoneLink(link: OutputLink): link is ZoneLink {
-    return isVrchatLink(link) && link.kind !== 'vrchat.avatarParameter';
+    return link.plugin === PLUGIN_ID && zoneKinds.has(link.kind);
 }
 
-export interface VrchatConfig extends PluginConfig {
-    useOscQuery: boolean;
-    maxLevelParam?: string;
-    oscProxy: string[];
-    vrcConfigDir?: string;
-}
+export const vrchatConfigSchema = pluginConfigSchema.extend({
+    useOscQuery: z.boolean(),
+    maxLevelParam: z.string().optional(),
+    oscProxy: z.array(z.string()),
+    vrcConfigDir: z.string().optional(),
+});
+export type VrchatConfig = z.infer<typeof vrchatConfigSchema>;
 
 export const defaultConfig: VrchatConfig = {version: 1, useOscQuery: true, oscProxy: []};
 
@@ -84,7 +79,7 @@ export function getSettings(config: Config): VrchatConfig {
     return config.plugins[PLUGIN_ID] as VrchatConfig;
 }
 
-export function getDefaultLinks(): VrchatLink[] {
+export function getDefaultLinks(): ZoneLink[] {
     return [
         {
             plugin: PLUGIN_ID,

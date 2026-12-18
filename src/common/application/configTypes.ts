@@ -1,25 +1,23 @@
-import type * as Engine from '../configTypes';
+import {z} from 'zod';
+import {outputLinkSchema} from '../configTypes';
 
 export * from '../configTypes';
 export {getDefaultLinks} from './configuration';
 
-/** Plugins own the payload; unclaimed kinds survive load/save unchanged. */
-export type OutputLink = Engine.OutputLink;
-export type OutputLinkKind = OutputLink['kind'];
-export interface OutputConfig {
-    [key: string]: unknown;
-    plugin: string;
-    id: string;
-    enabled?: boolean;
-    /** Shared boundary: device settings belong to this plugin; each link belongs to its own plugin. */
-    links: OutputLink[];
-}
-export interface PluginConfig {
-    [key: string]: unknown;
-    version: number;
-}
-export interface Config {
-    version: number;
-    outputs: OutputConfig[];
-    plugins: Record<string, PluginConfig>;
-}
+export const outputConfigSchema = z.looseObject({
+    plugin: z.string(),
+    id: z.string(),
+    enabled: z.boolean().optional(),
+    links: z.array(outputLinkSchema),
+});
+export type OutputConfig = z.infer<typeof outputConfigSchema>;
+
+export const pluginConfigSchema = z.looseObject({version: z.number()});
+export type PluginConfig = z.infer<typeof pluginConfigSchema>;
+
+export const configSchema = z.looseObject({
+    version: z.number(),
+    outputs: z.array(outputConfigSchema),
+    plugins: z.record(z.string(), pluginConfigSchema),
+});
+export type Config = z.infer<typeof configSchema>;

@@ -1,10 +1,11 @@
 import type * as Core from '../ipcContract';
+import type {SettingsStatePayload} from './settingsValidation';
 import type {Config} from './configTypes';
 
+export type {SettingsStatePayload};
 export type {OutputDeviceInfo} from '../ipcContract';
 
 /** Each plugin augments these contracts in its own shared module. */
-export interface SettingsStatePayload extends Core.SettingsStatePayload {}
 export interface IpcInvokeMap extends Core.IpcInvokeMap<Config> {}
 export interface IpcEventMap extends Core.IpcEventMap<Config, SettingsStatePayload> {}
 

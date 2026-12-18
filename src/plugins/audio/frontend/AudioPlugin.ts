@@ -1,7 +1,7 @@
 import {t} from './messages';
 import type {FrontendPlugin} from '../../../frontend/plugins/Plugin';
 import AudioHandler from './AudioHandler';
-import {isAudioLink, PLUGIN_ID} from '../shared/config';
+import {isAudioLink, LINK_KIND, PLUGIN_ID} from '../shared/config';
 
 export default {
     id: PLUGIN_ID,
@@ -10,10 +10,10 @@ export default {
     links: [
         {
             plugin: PLUGIN_ID,
-            kind: 'systemAudio',
+            kind: LINK_KIND,
             get label() { return t('systemAudio'); },
             order: 3,
-            create: () => ({plugin: PLUGIN_ID, kind: 'systemAudio', mutators: []}),
+            create: () => ({plugin: PLUGIN_ID, kind: LINK_KIND, mutators: []}),
             summary: () => '',
             modifiers: {
                 kinds: ['scale'],

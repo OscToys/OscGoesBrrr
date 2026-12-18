@@ -1,17 +1,14 @@
 import {once} from 'node:events';
 import {setTimeout as delay} from 'node:timers/promises';
 import WebSocket from 'ws';
-import typia from 'typia';
 import TypedEventEmitter from '../../../common/TypedEventEmitter';
 import {Result} from '../../../common/result';
 import {
-    IntifaceDeviceListPayload,
-    IntifaceErrorPayload,
-    IntifaceMessagePayload,
+    messageIdSchema,
+    packetSchema,
     IntifaceMessageWithType,
     IntifacePacket,
     IntifaceSendMessageWithType,
-    IntifaceUInt32,
     Device,
 } from './IntifaceProtocol';
 import {SubLogger} from '../../../main/services/LoggerService';
@@ -175,7 +172,7 @@ export default class IntifaceSession extends TypedEventEmitter<SessionEvents> {
     private preparePacket(message: IntifaceSendMessageWithType, log = true) {
         const {type, ...params} = message;
         if (++this.lastMessageId > 1_000_000_000) this.lastMessageId = 1;
-        const id = typia.assert<IntifaceUInt32>(this.lastMessageId);
+        const id = messageIdSchema.parse(this.lastMessageId);
         const payload = {Id: id, ...params};
         if (log) this.logger.log('->', type, payload);
         return {id, packet: [{[type]: payload}] as IntifacePacket};
@@ -193,34 +190,30 @@ export default class IntifaceSession extends TypedEventEmitter<SessionEvents> {
 
     private onReceive(data: WebSocket.RawData) {
         try {
-            const packet = typia.assert<IntifacePacket>(JSON.parse(data.toString()) as unknown);
-            for (const message of packet) {
-                for (const [type, payload] of Object.entries(message)) {
-                    if (payload !== undefined) this.handlePacket(type, payload);
-                }
+            const packet = packetSchema.parse(JSON.parse(data.toString()) as unknown);
+            for (const envelope of packet) {
+                for (const type of Object.keys(envelope)) this.handlePacket(type, envelope);
             }
         } catch (error) {
             this.logger.log('Ignoring malformed Intiface packet', error);
         }
     }
 
-    private handlePacket(type: string, message: IntifaceMessagePayload) {
+    private handlePacket(type: string, envelope: IntifacePacket[number]) {
+        const message = envelope[type];
+        if (!message) return;
         const response: IntifaceMessageWithType = {type, ...message};
         if (type !== 'Ok') this.logger.log('<-', response);
 
-        if (type === 'DeviceList') {
-            if (!typia.is<IntifaceDeviceListPayload>(message)) {
-                this.logger.log('Ignoring malformed DeviceList payload', response);
-                return;
-            }
-            this.initialDeviceList = message.Devices;
-            if (this.connected) this.emit('deviceList', message.Devices);
+        if (type === 'DeviceList' && envelope.DeviceList) {
+            this.initialDeviceList = envelope.DeviceList.Devices;
+            if (this.connected) this.emit('deviceList', envelope.DeviceList.Devices);
         }
 
         const callback = message.Id ? this.callbacks.get(message.Id) : undefined;
         if (!callback) return;
-        if (type === 'Error' && typia.is<IntifaceErrorPayload>(message)) {
-            callback({ok: false, error: new Error(`Intiface error ${message.ErrorCode}: ${message.ErrorMessage}`)});
+        if (type === 'Error' && envelope.Error) {
+            callback({ok: false, error: new Error(`Intiface error ${envelope.Error.ErrorCode}: ${envelope.Error.ErrorMessage}`)});
         } else {
             callback({ok: true, data: response});
         }

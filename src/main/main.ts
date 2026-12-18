@@ -3,7 +3,6 @@ import './plugins/registerPlugins';
 import 'source-map-support/register';
 import {app} from 'electron';
 import util from 'util';
-import typia from 'typia';
 import {Container} from 'typedi';
 import Bridge from './bridge';
 import Updater from './updater';
@@ -15,7 +14,7 @@ import BackendDataService from './services/BackendDataService';
 import MainWindowService from './services/MainWindowService';
 import LoggerService from './services/LoggerService';
 import {handleIpc} from './ipc';
-import type {SettingsStatePayload} from '../common/application/ipcContract';
+import {settingsSchema} from '../common/application/settingsValidation';
 import {configurePortableDataPaths} from './portableData';
 
 app.enableSandbox();
@@ -67,7 +66,7 @@ handleIpc('settings-state:request', async () => {
         };
         mainWindowService.send('settings-state:changed', {
             ok: true,
-            data: typia.assert<SettingsStatePayload>(state),
+            data: settingsSchema.parse(state),
         });
     } catch (error) {
         mainWindowService.send('settings-state:changed', {ok: false, error: String(error)});

@@ -789,6 +789,9 @@ test('VRChat adapter accepts both namespace generations, preserves slash-contain
     assert.equal(bridge.getAvatarZones().length, 1);
     osc.set('OGB/Version/11', true);
     osc.set('OGB/HapticsDisabled', false);
+    osc.set('OGB/Unknown/Test/TouchOthers', 1);
+    osc.set('TPS_Internal/Unknown/Test/TouchOthers', 1);
+    osc.set('VFH/Zone/Unknown/Test/TouchOthers', 1);
     assert.equal(bridge.getAvatarZones().length, 1, 'metadata must not suppress TPS devices');
     osc.set('OGB/Plug/Modern/DepthOthers', 1);
     osc.set('OGB/Socket/Native/DepthOthers', 1);

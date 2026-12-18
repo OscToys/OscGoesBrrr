@@ -1,22 +1,29 @@
+import {z} from 'zod';
 import type {Draft} from 'immer';
 import {normalizeAddress} from '../../../common/normalizeAddress';
-import type {Config, OutputConfig, PluginConfig} from '../../../common/application/configTypes';
-import type {OutputLinearActuatorConfig} from '../../../common/configTypes';
+import {
+    type Config,
+    linearActuatorSchema,
+    outputConfigSchema,
+    pluginConfigSchema,
+} from '../../../common/application/configTypes';
 import {getDefaultLinks} from '../../../common/application/configuration';
 import {registerPluginConfiguration} from '../../../common/application/pluginConfiguration';
 
 export const PLUGIN_ID = 'intiface';
 
-export interface IntifaceConfig extends PluginConfig {
-    intifaceAddress?: string;
-    useIntifaceMdns: boolean;
-}
+export const intifaceConfigSchema = pluginConfigSchema.extend({
+    intifaceAddress: z.string().optional(),
+    useIntifaceMdns: z.boolean(),
+});
+export type IntifaceConfig = z.infer<typeof intifaceConfigSchema>;
 
-export interface IntifaceOutputConfig extends OutputConfig {
-    linear?: Partial<OutputLinearActuatorConfig>;
-    updatesPerSecond?: number;
-    preferLinear?: boolean;
-}
+export const intifaceOutputSchema = outputConfigSchema.extend({
+    linear: linearActuatorSchema.partial().optional(),
+    updatesPerSecond: z.number().optional(),
+    preferLinear: z.boolean().optional(),
+});
+export type IntifaceOutputConfig = z.infer<typeof intifaceOutputSchema>;
 
 export const defaultConfig: IntifaceConfig = {version: 1, useIntifaceMdns: true};
 

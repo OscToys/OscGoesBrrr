@@ -54,22 +54,34 @@ test('the renderer rejects invalid IPC results without losing its last good stat
     const {effects, state} = await server.ssrLoadModule('react');
     const {store} = await server.ssrLoadModule('jotai');
     const ipc = await server.ssrLoadModule('test-cache-ipc');
+    const {parseConfigResult, parseSettingsStateResult} = await server.ssrLoadModule('/src/frontend/settingsValidation.ts');
+    const incomplete = {ok: true, data: {outputs: []}};
+    assert.throws(() => parseConfigResult({ok: false, error: 42}));
+    assert.throws(() => parseSettingsStateResult({ok: true, error: 'missing data'}));
+    assert.throws(() => parseSettingsStateResult(incomplete), /intifaceConnected/);
+    assert.throws(() => parseSettingsStateResult(incomplete), /vrchat/);
     const cache = useIpcBackedCache({
         changeEvent: 'config:changed',
         requestInvoke: 'config:request',
-        parseResult: (raw: any) => {
-            if (raw.ok && typeof raw.data.version !== 'number') throw new Error('Invalid config version');
-            return raw;
-        },
+        parseResult: parseConfigResult,
     });
     const dispose = effects[0]();
     assert.deepEqual(ipc['requests'], ['config:request']);
     const receive = ipc['listeners'].get('config:changed');
-    const config = {version: 5, outputs: [], plugins: {future: {version: 1, opaque: true}}};
+    const config = {
+        version: 5,
+        outputs: [{
+            id: 'device',
+            plugin: 'future',
+            extra: true,
+            links: [{plugin: 'future', kind: 'unknown', level: -3, options: {keep: true}}],
+        }],
+        plugins: {future: {version: 1, opaque: true}},
+    };
     receive({ok: true, data: config});
     assert.deepEqual(store.get(cache.dataAtom), config);
     receive({ok: true, data: {...config, version: 'invalid'}});
-    assert.equal(state[0], 'Invalid config version');
+    assert.match(String(state[0]), /version/);
     assert.deepEqual(store.get(cache.dataAtom), config);
     receive({ok: false, error: 'Config validation failed'});
     assert.equal(state[0], 'Config validation failed');
@@ -78,7 +90,4 @@ test('the renderer rejects invalid IPC results without losing its last good stat
     assert.equal(state[0], undefined);
     dispose();
     assert.equal(ipc['listeners'].size, 0);
-    const {default: configFile} = await server.ssrLoadModule('/electron.vite.config.js');
-    assert.ok(configFile.main.plugins.some((plugin: {name: string}) => plugin.name === 'typia-project'));
-    assert.ok(configFile.renderer.plugins.flat().some((plugin: {name: string}) => plugin.name === 'typia-project'));
 });

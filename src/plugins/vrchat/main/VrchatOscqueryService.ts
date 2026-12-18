@@ -4,23 +4,19 @@ import fsPlain from "fs";
 import * as readline from "node:readline/promises";
 import {Service} from "typedi";
 import got from "got";
-import typia from "typia";
+import {z} from 'zod';
 import VrchatLogFinder from "./VrchatLogFinder";
 import type {OscqueryStatus} from '../shared/ipc';
 import MdnsRegistryService from "../../../main/services/MdnsRegistryService";
 import type {PluginContext} from '../../../main/plugins/PluginContext';
 import {poll} from '../../../main/plugins/poll';
 
-interface HostInfo {
-    NAME: string;
-    OSC_IP: string;
-    OSC_PORT: number;
-}
-
-interface OscQueryValueNode {
-    FULL_PATH: string;
-    VALUE: unknown[];
-}
+const hostInfoSchema = z.object({
+    NAME: z.string(),
+    OSC_IP: z.string(),
+    OSC_PORT: z.number(),
+});
+type HostInfo = z.infer<typeof hostInfoSchema>;
 
 /** Finds and keeps track of the local VRChat OSCQ service address */
 @Service()
@@ -126,10 +122,7 @@ export default class VrchatOscqueryService {
             signal: this.signal,
             timeout: { request: 5000 }
         }).json();
-        if (!typia.is<HostInfo>(json)) {
-            return undefined;
-        }
-        return json;
+        return hostInfoSchema.safeParse(json).data;
     }
 
     async checkPort(ip: string, port: number): Promise<'success' | 'notVrchat' | 'httpError'> {
@@ -191,20 +184,12 @@ export default class VrchatOscqueryService {
         return values;
     }
     collectValues(input: unknown, output: Record<string,unknown>) {
-        if (typia.is<OscQueryValueNode>(input) && input.VALUE.length > 0) {
+        if (!input || typeof input !== 'object') return;
+        if ('FULL_PATH' in input && typeof input.FULL_PATH === 'string'
+            && 'VALUE' in input && Array.isArray(input.VALUE) && input.VALUE.length > 0) {
             output[input.FULL_PATH] = input.VALUE[0];
         }
-        if (Array.isArray(input)) {
-            for (const child of input) {
-                this.collectValues(child, output);
-            }
-            return;
-        }
-        if (typia.is<Record<string, unknown>>(input)) {
-            for (const child of Object.values(input)) {
-                this.collectValues(child, output);
-            }
-        }
+        for (const child of Object.values(input)) this.collectValues(child, output);
     }
 
     getOscqueryAddress(): [string,number] | null {

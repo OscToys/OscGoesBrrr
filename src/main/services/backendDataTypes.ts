@@ -1,18 +1,10 @@
+import type {z} from 'zod';
 import type {PluginDeviceHistoryData} from '../plugins/deviceHistory';
+import type {backendDataSchema} from './backendDataValidation';
 
-export type DeviceHistoryItem = PluginDeviceHistoryData & {
-    firstSeen: number;
-    lastSeen: number;
-};
-
-export interface DeviceHistory {
-    [id: string]: DeviceHistoryItem;
-}
-
-export interface BackendData {
-    version: number;
-    deviceHistory: DeviceHistory;
-}
+export type BackendData = z.infer<typeof backendDataSchema>;
+export type DeviceHistory = BackendData['deviceHistory'];
+export type DeviceHistoryItem = DeviceHistory[string];
 
 export function recordDeviceHistory(
     history: DeviceHistory,

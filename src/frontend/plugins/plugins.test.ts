@@ -50,12 +50,19 @@ test('every zone interaction has an exclusive Off / Movement / Proximity selecto
 });
 
 test('SPS titles show zone types and subtitles connect selections to enabled interaction types', () => {
-    for (const [index, label] of ['SPS Plugs', 'SPS Sockets', 'SPS Touch Zones'].entries()) {
-        assert.equal(vrchat.links[index]!.label, label);
-        assert.equal(vrchat.links[index]!.title, undefined);
+    const labels = {
+        'vrchat.sps.plug': 'SPS Plugs',
+        'vrchat.sps.socket': 'SPS Sockets',
+        'vrchat.sps.touch': 'SPS Touch Zones',
+    };
+    for (const [kind, label] of Object.entries(labels)) {
+        const definition = vrchat.links.find(link => link.kind === kind);
+        assert.ok(definition);
+        assert.equal(definition.label, label);
+        assert.equal(definition.title, undefined);
     }
-    const socket = getDefaultLinks()[1]!;
-    if (socket.kind !== 'vrchat.sps.socket') throw new Error('Expected socket link');
+    const socket = getDefaultLinks().find(link => link.kind === 'vrchat.sps.socket');
+    assert.ok(socket);
     const full = renderToStaticMarkup(summarizeLink({
         ...socket,
         plugs: {...socket.plugs, self: true},

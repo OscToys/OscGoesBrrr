@@ -6,26 +6,9 @@ import {syncBuiltinESMExports} from 'node:module';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {test} from 'node:test';
-import {createServer} from 'vite';
-import typiaPlugin from '../../../scripts/typiaPlugin.js';
+import AbstractJsonStateService from './AbstractJsonStateService';
 
 test('JSON state watches nonrecursively and follows edits, replacements and recreation', {timeout: 30000}, async t => {
-    // Load the real typia-backed error helper through the production transform.
-    const server = await createServer({
-        configFile: false,
-        // Keep Vite's project watches out of the fs.watch assertions below.
-        server: {
-            middlewareMode: true,
-            hmr: false,
-            watch: null,
-        },
-        optimizeDeps: {noDiscovery: true},
-        plugins: [typiaPlugin(path.resolve('src/main/tsconfig.typia.json'))],
-    });
-    t.after(() => server.close());
-    const {default: AbstractJsonStateService} = await server.ssrLoadModule(
-        '/src/main/services/AbstractJsonStateService.ts',
-    ) as typeof import('./AbstractJsonStateService');
     class State extends AbstractJsonStateService<{value: number}> {
         constructor(filename: string) {
             super(filename, {value: 0}, raw => {

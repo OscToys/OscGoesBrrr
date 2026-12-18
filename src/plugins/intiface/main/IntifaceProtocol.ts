@@ -1,111 +1,89 @@
-import type {tags} from "typia";
+import type {KeysOfUnion} from 'type-fest';
+import {z} from 'zod';
 
-export type IntifaceUInt32 = number & tags.Type<"uint32">;
-export type IntifaceInt32 = number & tags.Type<"int32">;
-
-export type IntifaceInt32Range = [IntifaceInt32, IntifaceInt32];
-
-export type IntifaceOutputCapabilities = {
-    Value?: IntifaceInt32Range;
-    Duration?: IntifaceInt32Range;
-};
-
-export interface IntifaceFeatureInformation {
-    FeatureIndex: IntifaceUInt32;
-    FeatureDescription: string;
-    Output?: Partial<Record<IntifaceOutputType, IntifaceOutputCapabilities>> | null;
-    [key: string]: unknown;
-}
+export const messageIdSchema = z.uint32();
+const rangeSchema = z.tuple([z.int32(), z.int32()]);
+const capabilitiesSchema = z.looseObject({
+    Value: rangeSchema.optional(),
+    Duration: rangeSchema.optional(),
+});
+const featureSchema = z.looseObject({
+    FeatureIndex: z.uint32(),
+    FeatureDescription: z.string(),
+    Output: z.record(z.string(), capabilitiesSchema.optional()).nullish(),
+});
+export type IntifaceFeatureInformation = z.infer<typeof featureSchema>;
 
 export function supportsLinearPreference(feature: IntifaceFeatureInformation): boolean {
-    return Boolean(feature.Output?.Oscillate && (feature.Output.HwPositionWithDuration || feature.Output.Position));
+    const outputs = feature.Output;
+    return Boolean(outputs?.['Oscillate'] && (outputs['HwPositionWithDuration'] || outputs['Position']));
 }
 
 export function selectIntifaceOutput(feature: IntifaceFeatureInformation, preferLinear = false): IntifaceOutputType | undefined {
     const outputs = feature.Output;
     if (supportsLinearPreference(feature)) {
-        return preferLinear ? (outputs?.HwPositionWithDuration ? 'HwPositionWithDuration' : 'Position') : 'Oscillate';
+        return preferLinear ? (outputs?.['HwPositionWithDuration'] ? 'HwPositionWithDuration' : 'Position') : 'Oscillate';
     }
     return (['Vibrate', 'Oscillate', 'Constrict', 'Rotate', 'HwPositionWithDuration', 'Position'] as const)
         .find(type => outputs?.[type]);
 }
 
-export interface Device {
-    DeviceIndex: IntifaceUInt32;
-    DeviceName: string;
-    DeviceDisplayName?: string;
-    DeviceFeatures: Record<string, IntifaceFeatureInformation>;
-    [key: string]: unknown;
-}
+const deviceSchema = z.looseObject({
+    DeviceIndex: z.uint32(),
+    DeviceName: z.string(),
+    DeviceDisplayName: z.string().optional(),
+    DeviceFeatures: z.record(z.string(), featureSchema),
+});
+export type Device = z.infer<typeof deviceSchema>;
 
-export interface IntifaceDeviceFeatureSelection {
-    device: Device;
-    feature: IntifaceFeatureInformation;
-    selectedOutput: IntifaceOutputType;
-}
+export const selectionSchema = z.looseObject({
+    device: deviceSchema,
+    feature: featureSchema,
+    selectedOutput: z.string(),
+});
+export type IntifaceDeviceFeatureSelection = z.infer<typeof selectionSchema>;
 
-export type IntifaceScalarOutputCommand = {
-    Value: IntifaceInt32;
-};
-
-export type IntifaceDurationOutputCommand = {
-    Value: IntifaceInt32;
-    Duration: IntifaceUInt32;
-};
-
-export interface IntifaceOutputCommandMap {
-    Vibrate: IntifaceScalarOutputCommand;
-    Rotate: IntifaceScalarOutputCommand;
-    Oscillate: IntifaceScalarOutputCommand;
-    Constrict: IntifaceScalarOutputCommand;
-    Position: IntifaceScalarOutputCommand;
-    HwPositionWithDuration: IntifaceDurationOutputCommand;
-}
-
-export type IntifaceKnownOutputType = keyof IntifaceOutputCommandMap;
-
+const scalarSchema = z.object({Value: z.int32()});
+const commandSchema = z.union([
+    z.object({Vibrate: scalarSchema}),
+    z.object({Rotate: scalarSchema}),
+    z.object({Oscillate: scalarSchema}),
+    z.object({Constrict: scalarSchema}),
+    z.object({Position: scalarSchema}),
+    z.object({HwPositionWithDuration: scalarSchema.extend({Duration: z.uint32()})}),
+]);
+export type IntifaceOutputCommand = z.infer<typeof commandSchema>;
+export type IntifaceKnownOutputType = KeysOfUnion<IntifaceOutputCommand>;
 export type IntifaceOutputType = IntifaceKnownOutputType | (string & {});
 
-export type IntifaceOutputCommand = {
-    [K in IntifaceKnownOutputType]: { [P in K]: IntifaceOutputCommandMap[K] }
-}[IntifaceKnownOutputType];
+const messageSchema = z.looseObject({Id: messageIdSchema});
+const messages = {
+    Ok: messageSchema,
+    Error: messageSchema.extend({
+        ErrorMessage: z.string(),
+        ErrorCode: z.uint32(),
+    }),
+    DeviceList: messageSchema.extend({Devices: z.record(z.string(), deviceSchema)}),
+    OutputCmd: messageSchema.extend({
+        DeviceIndex: z.uint32(),
+        FeatureIndex: z.uint32(),
+        Command: commandSchema,
+    }),
+    RequestServerInfo: messageSchema.extend({
+        ClientName: z.string(),
+        ProtocolVersionMajor: z.uint32(),
+        ProtocolVersionMinor: z.uint32(),
+    }),
+    RequestDeviceList: messageSchema,
+    StartScanning: messageSchema,
+    StopScanning: messageSchema,
+};
 
-export interface IntifaceMessagePayload extends Record<string, unknown> {
-    Id: IntifaceUInt32;
-}
-
-export interface IntifaceOkPayload extends IntifaceMessagePayload {}
-
-export interface IntifaceDeviceListPayload extends IntifaceMessagePayload {
-    Devices: Record<string, Device>;
-}
-
-export interface IntifaceErrorPayload extends IntifaceMessagePayload {
-    ErrorMessage: string;
-    ErrorCode: IntifaceUInt32;
-}
-
-export interface IntifaceOutputCmdPayload extends IntifaceMessagePayload {
-    DeviceIndex: IntifaceUInt32;
-    FeatureIndex: IntifaceUInt32;
-    Command: IntifaceOutputCommand;
-}
-
-export interface IntifaceRequestServerInfoPayload extends IntifaceMessagePayload {
-    ClientName: string;
-    ProtocolVersionMajor: IntifaceUInt32;
-    ProtocolVersionMinor: IntifaceUInt32;
-}
-
+// Unrecognized message types still need a valid correlation ID.
+export const packetSchema = z.array(z.object(messages).partial().catchall(messageSchema));
+export type IntifacePacket = z.infer<typeof packetSchema>;
 export type IntifaceKnownMessagePayloadMap = {
-    Ok: IntifaceOkPayload;
-    Error: IntifaceErrorPayload;
-    DeviceList: IntifaceDeviceListPayload;
-    OutputCmd: IntifaceOutputCmdPayload;
-    RequestServerInfo: IntifaceRequestServerInfoPayload;
-    RequestDeviceList: IntifaceMessagePayload;
-    StartScanning: IntifaceMessagePayload;
-    StopScanning: IntifaceMessagePayload;
+    [K in keyof typeof messages]: z.infer<typeof messages[K]>
 };
 
 export type IntifaceKnownMessageType = keyof IntifaceKnownMessagePayloadMap;
@@ -114,23 +92,10 @@ export type IntifaceKnownMessageWithType = {
     [K in IntifaceKnownMessageType]: { type: K } & IntifaceKnownMessagePayloadMap[K]
 }[IntifaceKnownMessageType];
 
-export interface IntifaceUnknownMessageWithType {
-    type: string;
-    Id: IntifaceUInt32;
-    [key: string]: unknown;
-}
+export type IntifaceUnknownMessageWithType = z.infer<typeof messageSchema> & {type: string};
 
 export type IntifaceMessageWithType = IntifaceKnownMessageWithType | IntifaceUnknownMessageWithType;
 
 export type IntifaceSendMessageWithType = {
     [K in IntifaceKnownMessageType]: { type: K } & Omit<IntifaceKnownMessagePayloadMap[K], 'Id'>
 }[IntifaceKnownMessageType];
-
-export type IntifaceMessageEnvelope = {
-    [K in IntifaceKnownMessageType]?: IntifaceKnownMessagePayloadMap[K];
-} & {
-    // Protocol is extensible; keep unknown message types valid.
-    [messageType: string]: IntifaceMessagePayload;
-};
-
-export type IntifacePacket = IntifaceMessageEnvelope[];

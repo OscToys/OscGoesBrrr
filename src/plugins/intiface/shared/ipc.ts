@@ -1,10 +1,13 @@
-export interface IntifaceSettingsState {
-    intifaceConnected: boolean;
-    intifaceConnectedAddress?: string;
-    intifaceAddressOffSubnet: boolean;
-}
+import {z} from 'zod';
 
-declare module '../../../common/application/ipcContract' {
-    interface SettingsStatePayload extends IntifaceSettingsState {}
+export const settingsSchema = z.object({
+    intifaceConnected: z.boolean(),
+    intifaceConnectedAddress: z.string().optional(),
+    intifaceAddressOffSubnet: z.boolean(),
+});
+type IntifaceFields = typeof settingsSchema.shape;
+
+declare module '../../../common/application/settingsValidation' {
+    interface PluginSettingsFields extends IntifaceFields {}
 }
 

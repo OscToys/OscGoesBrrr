@@ -1,5 +1,4 @@
-import typia from 'typia';
-import type {Config, OutputLink} from '../../common/application/configTypes';
+import {configSchema, type Config, type OutputLink} from '../../common/application/configTypes';
 import {CONFIG_VERSION} from '../../common/application/configuration';
 import {getPluginConfigurations} from '../../common/application/pluginConfiguration';
 
@@ -18,9 +17,13 @@ const validators = new Map(Object.values(modules).map(module => [module.pluginId
 if (validators.size !== Object.keys(modules).length) throw new Error('Duplicate plugin validator ID');
 
 export function parseConfig(raw: unknown): Config {
-    const config = typia.assert<Config>(raw);
+    configSchema.parse(raw);
+    // Validate in place so saving cannot drop or reorder opaque plugin data.
+    const config = raw as Config;
     if (config.version !== CONFIG_VERSION) throw new Error(`Unsupported config version: ${config.version}`);
-    if (Object.keys(config).some(key => !['version', 'outputs', 'plugins'].includes(key))) throw new Error('Unknown top-level config key');
+    if (Object.keys(config).some(key => !Object.hasOwn(configSchema.shape, key))) {
+        throw new Error('Unknown top-level config key');
+    }
     for (const [id, settings] of Object.entries(config.plugins)) {
         if (!Number.isInteger(settings.version) || settings.version < 1) throw new Error(`Invalid ${id} config version`);
     }

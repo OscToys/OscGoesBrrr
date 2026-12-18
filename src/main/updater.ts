@@ -5,25 +5,20 @@ import got from 'got';
 import semver from 'semver';
 import stream from 'stream/promises';
 import tmpPromise from 'tmp-promise';
-import typia from "typia";
+import {z} from 'zod';
 import {Service} from "typedi";
 import {getPortableExecutablePath} from "./portableData";
+import type {AvailableUpdateInfo} from '../common/ipcContract';
 import {handleIpc} from "./ipc";
 
-interface UpdatesJsonSchema {
-    latestVersion: string;
-    downloadUrls?: {
-        generic?: string;
-        windowsSetup?: string;
-        windowsPortable?: string;
-    };
-}
-
-interface AvailableUpdateInfo {
-    version?: string;
-    downloadUrl?: string;
-    status: 'downloading' | 'installIpc' | 'download' | 'error';
-}
+const updatesSchema = z.object({
+    latestVersion: z.string(),
+    downloadUrls: z.object({
+        generic: z.string().optional(),
+        windowsSetup: z.string().optional(),
+        windowsPortable: z.string().optional(),
+    }).optional(),
+});
 
 @Service()
 export default class Updater {
@@ -57,7 +52,7 @@ export default class Updater {
         const myversion = app.getVersion();
 
         const updatesJson = await got('https://updates.osc.toys/updates.json').json() as unknown;
-        const updates = typia.assert<UpdatesJsonSchema>(updatesJson);
+        const updates = updatesSchema.parse(updatesJson);
         console.log("Autoupdate version is " + updates.latestVersion);
 
         if (semver.gte(myversion, updates.latestVersion, { loose: true })) {

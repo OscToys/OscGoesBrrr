@@ -4,6 +4,7 @@ import {Plugin} from './Plugin';
 import {collectPluginSettings} from './settingsState';
 import type OutputController from '../OutputController';
 import type {OutputDeviceInfo} from '../../common/application/ipcContract';
+import {settingsStateSchema} from '../../common/ipcContract';
 
 function outputInfo(id: string): OutputDeviceInfo {
     return {
@@ -17,6 +18,17 @@ function outputInfo(id: string): OutputDeviceInfo {
         lastLinkValues: [],
     };
 }
+
+test('live output telemetry accepts non-finite numbers and rejects non-numbers', () => {
+    const output = outputInfo('test');
+    output.lastLinkValues = [NaN, Infinity, -Infinity, 0.5];
+    for (const currentLevel of output.lastLinkValues) {
+        const state = {outputs: [{...output, currentLevel}]};
+        assert.deepEqual(settingsStateSchema.parse(state), state);
+    }
+    assert.throws(() => settingsStateSchema.parse({outputs: [{...output, currentLevel: null}]}));
+    assert.throws(() => settingsStateSchema.parse({outputs: [{...output, lastLinkValues: ['1']}]}));
+});
 
 test('plugin settings preserve all output contributions and pass the same controller snapshot', async () => {
     const outputs: OutputController[] = [];

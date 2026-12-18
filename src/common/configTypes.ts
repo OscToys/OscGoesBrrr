@@ -1,27 +1,30 @@
-/** Shared plugin-link envelope. The engine receives resolved samples, not this payload. */
-export interface OutputLink {
-    [key: string]: unknown;
-    kind: string;
-    plugin: string;
-    enabled?: boolean;
-}
+import {z} from 'zod';
 
-export interface OutputLinkFilter {
-    include: string[];
-    exclude: string[];
-}
+/** Shared plugin-link envelope. Preserve fields owned by each plugin. */
+export const outputLinkSchema = z.looseObject({
+    kind: z.string(),
+    plugin: z.string(),
+    enabled: z.boolean().optional(),
+});
+export type OutputLink = z.infer<typeof outputLinkSchema>;
+export type OutputLinkKind = OutputLink['kind'];
 
-export type OutputLinkKind = OutputLink["kind"];
+export const filterSchema = z.object({
+    include: z.array(z.string()),
+    exclude: z.array(z.string()),
+});
+export type OutputLinkFilter = z.infer<typeof filterSchema>;
 
-export interface OutputLinearActuatorConfig {
-    maxv: number;
-    maxa: number;
-    durationMult: number;
-    restingPos: number;
-    restingTime: number;
-    min: number;
-    max: number;
-}
+export const linearActuatorSchema = z.object({
+    maxv: z.number(),
+    maxa: z.number(),
+    durationMult: z.number(),
+    restingPos: z.number(),
+    restingTime: z.number(),
+    min: z.number(),
+    max: z.number(),
+});
+export type OutputLinearActuatorConfig = z.infer<typeof linearActuatorSchema>;
 
 export function getDefaultLinearActuatorConfig(): OutputLinearActuatorConfig {
     return {
@@ -35,19 +38,12 @@ export function getDefaultLinearActuatorConfig(): OutputLinearActuatorConfig {
     };
 }
 
-export interface InputScaleModifier {
-    kind: 'scale';
-    scale: number;
-}
-
-export interface InputDeadZoneModifier {
-    kind: 'deadZone';
-    level: number;
-}
-
-export type InputModifier =
-    | InputScaleModifier
-    | InputDeadZoneModifier;
+export const scaleSchema = z.object({kind: z.literal('scale'), scale: z.number()});
+const deadZoneSchema = z.object({kind: z.literal('deadZone'), level: z.number()});
+export const modifierSchema = z.discriminatedUnion('kind', [scaleSchema, deadZoneSchema]);
+export type InputScaleModifier = z.infer<typeof scaleSchema>;
+export type InputDeadZoneModifier = z.infer<typeof deadZoneSchema>;
+export type InputModifier = z.infer<typeof modifierSchema>;
 export type InputModifierKind = InputModifier['kind'];
 
 export interface OutputSettings {

@@ -1,10 +1,10 @@
 import {Service} from "typedi";
 import path from 'path';
 import {app, shell} from 'electron';
-import typia from "typia";
 import {freeze} from "immer";
 import AbstractJsonStateService from './AbstractJsonStateService';
 import {handleIpc} from '../ipc';
+import {backendDataSchema} from './backendDataValidation';
 import {recordDeviceHistory, type BackendData} from './backendDataTypes';
 import type {PluginDeviceHistoryData} from '../plugins/deviceHistory';
 
@@ -20,7 +20,7 @@ export default class BackendDataService extends AbstractJsonStateService<Backend
         super(
             path.join(app.getPath('userData'), 'backendData.json'),
             BackendDataService.DEFAULT_BACKEND_DATA,
-            (raw) => typia.assert<BackendData>(raw),
+            backendDataSchema.parse,
         );
         this.registerIpcHandlers();
     }
