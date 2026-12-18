@@ -208,12 +208,15 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                         }
                     >
                         <Stack spacing={2}>
-                            <NotchedBox label={t('useQuery')}>
-                                <Switch
-                                    checked={useOscQuery}
-                                    onChange={(_, checked) => setUseOscQuery(checked)}
-                                />
-                            </NotchedBox>
+                            <FormControlLabel
+                                label={t('useQuery')}
+                                control={
+                                    <Switch
+                                        checked={useOscQuery}
+                                        onChange={(_, checked) => setUseOscQuery(checked)}
+                                    />
+                                }
+                            />
                             <TextCommitInput
                                 value={maxLevelParam ?? ''}
                                 label={t('maxLevel')}

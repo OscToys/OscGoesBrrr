@@ -1,3 +1,15 @@
+!ifdef ONE_CLICK
+    !ifndef BUILD_UNINSTALLER
+        !define MUI_CUSTOMFUNCTION_GUIINIT hideInstallerUntilStyled
+    !endif
+!endif
+
+!macro customHeader
+    !ifdef MUI_CUSTOMFUNCTION_GUIINIT
+        !include "appearance.nsh"
+    !endif
+!macroend
+
 !macro customInit
     nsExec::Exec `taskkill /im "osc-goes-brrr.exe"`
     IfFileExists "$EXEDIR\osc-goes-brrr.exe" 0 not_upgrading_from_old_ogb

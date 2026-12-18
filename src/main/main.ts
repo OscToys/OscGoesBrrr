@@ -25,6 +25,7 @@ if (!app.requestSingleInstanceLock()) {
     process.exit(0);
 }
 configurePortableDataPaths(app);
+handleIpc('app:version', () => app.getVersion());
 
 const updater = Container.get(Updater);
 const configService = Container.get(ConfigService);

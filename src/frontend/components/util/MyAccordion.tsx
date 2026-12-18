@@ -60,7 +60,7 @@ export default function MyAccordion({expanded, onChange, summary, children, expa
             {...accordionProps}
             {...controlledProps}
         >
-            <AccordionSummary {...summaryProps}>
+            <AccordionSummary {...summaryProps} slotProps={{content: {sx: {minWidth: 0}}}}>
                 {summary}
             </AccordionSummary>
             {hasBody && (

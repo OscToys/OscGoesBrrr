@@ -66,6 +66,7 @@ export default function TextCommitInput({value, label, placeholder, helperText, 
                 disableClearable
                 disabled={disabled}
                 options={suggestionOptions}
+                slotProps={{listbox: {sx: {overflowWrap: 'anywhere'}}}}
                 inputValue={focused ? draft : value}
                 onInputChange={(_event, next) => {
                     setDraft(liveNormalize ? liveNormalize(next) : next);

@@ -29,7 +29,9 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
                     <Stack direction="row" useFlexGap spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
                         <ConnectionStatus status="success" />
                         <Stack sx={{minWidth: 0}}>
-                            <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{output.name || output.id}</Typography>
+                            <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap title={output.name || output.id}>
+                                {output.name || output.id}
+                            </Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
                                 {pluginsById.get(output.plugin)?.name ?? t('pluginUnavailable')}
                             </Typography>
@@ -44,7 +46,9 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
                         )}
                         <Stack direction="row" spacing={0.25} sx={{alignItems: 'center'}}>
                             <LabelIcon sx={{fontSize: 14, color: 'text.secondary'}} />
-                            <Typography variant="body2" color="text.secondary">{output.id}</Typography>
+                            <Typography variant="body2" color="text.secondary" noWrap title={output.id} sx={{maxWidth: '16vw'}}>
+                                {output.id}
+                            </Typography>
                         </Stack>
                         <Button
                             variant="outlined"

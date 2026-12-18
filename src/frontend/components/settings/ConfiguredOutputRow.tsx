@@ -59,7 +59,7 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
                     <Stack direction="row" useFlexGap spacing={1} sx={{alignItems: 'center', minWidth: 0, flex: 1, mr: 1}}>
                         {unknown ? <ConnectionStatus status="warning" /> : <ConnectionStatus alerts={alerts} />}
                         <Stack sx={{minWidth: 0}}>
-                            <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{displayName}</Typography>
+                            <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap title={displayName}>{displayName}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
                                 {plugin?.name ?? t('pluginUnavailable')}
                             </Typography>
@@ -74,7 +74,9 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
                         )}
                         <Stack direction="row" spacing={0.25} sx={{alignItems: 'center'}}>
                             <LabelIcon sx={{fontSize: 14, color: 'text.secondary'}} />
-                            <Typography variant="body2" color="text.secondary">{outputId}</Typography>
+                            <Typography variant="body2" color="text.secondary" noWrap title={outputId} sx={{maxWidth: '16vw'}}>
+                                {outputId}
+                            </Typography>
                         </Stack>
                         <Switch
                             size="small"

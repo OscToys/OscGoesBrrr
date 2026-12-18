@@ -125,6 +125,17 @@ textarea {
     }
 }
 
+.rightColumn {
+    overflow-wrap: anywhere;
+    overflow-y: auto;
+
+    // Leave room for the percentage label at either end of the track.
+    .MuiSlider-root {
+        margin-inline: 24px;
+        width: calc(100% - 48px);
+    }
+}
+
 .leftColumn {
     background: var(--sidebar-background);
     display: flex;
@@ -133,10 +144,7 @@ textarea {
     user-select: none;
     border-right: 1px solid rgba(255,255,255,0.1);
     > div {
-        font-size: 20px;
-        &:lang(ja) {
-            font-size: 18px;
-        }
+        font-size: 18px;
         line-height: 20px;
         padding: 10px;
         border-bottom: 1px solid rgba(255,255,255,0.1);

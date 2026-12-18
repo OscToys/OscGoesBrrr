@@ -38,6 +38,8 @@ export default class MainWindowService {
         const created = this.mainWindow = new BrowserWindow({
             width: 1024,
             height: 768,
+            minWidth: 700,
+            minHeight: 400,
             titleBarStyle: 'hidden',
             titleBarOverlay: {
                 color: '#00000000',
@@ -48,7 +50,7 @@ export default class MainWindowService {
                 preload: path.join(app.getAppPath(), 'out/preload/index.cjs'),
             },
             icon: nativeImage.createFromDataURL(iconDataUrl),
-            title: 'OscGoesBrrr v' + app.getVersion()
+            title: 'OscGoesBrrr'
         });
         created.setMenuBarVisibility(false);
         const rendererUrl = process.env['ELECTRON_RENDERER_URL'];

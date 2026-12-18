@@ -1,10 +1,10 @@
 import {changeLanguage, languagePreference, systemLanguage} from '../language';
 import {t} from '../messages';
-import React, {useState} from "react";
+import React, {useEffect, useState} from "react";
 import {PluginRuntimes} from '../plugins/PluginComponents';
 import {pluginPages, pluginNavigation} from '../plugins/plugins';
 import bannerPath from '../../icons/ogb-banner.svg?no-inline';
-import {version} from '../../../package.json';
+import {invokeIpc} from '../ipc';
 import Settings from "./settings/Settings";
 import classNames from "classnames";
 import DebugLog from "./DebugLog";
@@ -20,6 +20,11 @@ const languageNames = {en: 'English', ja: '日本語'};
 
 export default function Main() {
     const [page,setPage] = useState<string>("home");
+    const [version, setVersion] = useState<string>();
+
+    useEffect(() => {
+        invokeIpc('app:version').then(setVersion).catch(console.error);
+    }, []);
 
     function SelectButton(id: string, name: string, icon?: IconDefinition, onClick?: ()=>any) {
         return <div onClick={onClick ? onClick : () => setPage(id)} className={classNames({active: page == id})}>
@@ -60,7 +65,7 @@ export default function Main() {
             {SelectButton("discord", t('discord'), faDiscord, () => window.open("https://osc.toys/discord", "_blank"))}
             {pluginNavigation.map(item => <React.Fragment key={item.id}>{SelectButton(item.id, item.label, item.icon, () => window.open(item.href, "_blank"))}</React.Fragment>)}
             <footer>
-                <div className="version">v{version}</div>
+                <div className="version">{version && `v${version}`}</div>
                 <Select
                     variant="standard"
                     disableUnderline

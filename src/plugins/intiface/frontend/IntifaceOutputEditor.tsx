@@ -1,6 +1,6 @@
 import {t} from './messages';
 import React, {useMemo, useState} from 'react';
-import {Stack, Switch, Typography} from '@mui/material';
+import {Box, Stack, Switch, Typography} from '@mui/material';
 import {atom, type PrimitiveAtom, type WritableAtom, useAtom, useAtomValue} from 'jotai';
 import {selectAtom} from 'jotai/utils';
 import type {OutputEditorProps} from '../../../frontend/plugins/Plugin';
@@ -106,17 +106,17 @@ export default function IntifaceOutputEditor({outputAtom: opaqueOutputAtom, info
                             summary={<Typography variant="subtitle2">{t('stroker')}</Typography>}
                         >
                             <Stack spacing={2}>
-                                <Stack direction={{xs: 'column', md: 'row'}} spacing={1.5}>
+                                <Box sx={{display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(224px, 1fr))'}}>
                                     <NumberField label={t('velocity')} valueAtom={linearMaxvAtom} placeholder="3" />
                                     <NumberField label={t('acceleration')} valueAtom={linearMaxaAtom} placeholder="20" />
                                     <NumberField label={t('duration')} valueAtom={linearDurationMultAtom} placeholder="1" />
-                                </Stack>
-                                <Stack direction={{xs: 'column', md: 'row'}} spacing={1.5}>
+                                </Box>
+                                <Box sx={{display: 'grid', gap: 1.5, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))'}}>
                                     <NumberField label={t('minPosition')} valueAtom={linearMinAtom} placeholder="0" />
                                     <NumberField label={t('maxPosition')} valueAtom={linearMaxAtom} placeholder="1" />
                                     <NumberField label={t('restPosition')} valueAtom={linearRestingPosAtom} placeholder="0" />
                                     <NumberField label={t('restTime')} valueAtom={linearRestingTimeAtom} placeholder="3" />
-                                </Stack>
+                                </Box>
                             </Stack>
                         </MyAccordion>
                     )}

@@ -21,6 +21,7 @@ export interface SettingsStatePayload {
 }
 
 export interface IpcInvokeMap<TConfig = unknown> {
+    'app:version': {args: []; result: string};
     'updater:install': {args: []; result: void};
     'config:request': {args: []; result: void};
     'config:reset': {args: []; result: void};
