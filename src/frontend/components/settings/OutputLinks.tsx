@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import React, {useCallback, useMemo, useState} from 'react';
 import {produce} from 'immer';
 import {OutputLink} from '../../../common/application/configTypes';
@@ -41,7 +42,7 @@ function OutputLinks({linksAtom, linkLevelsAtom, linearAtom}: Props) {
 
     return (
         <LinearOutputContext.Provider value={linearAtom ?? defaultLinearAtom}>
-        <Stack spacing={0}>
+        <Stack spacing={0} role="group" aria-label={t('linkCount', {count: linkAtoms.length})}>
             {linkAtoms.map((linkAtom, index) => {
                 return (
                     <OutputLinkEditor
@@ -62,7 +63,7 @@ function OutputLinks({linksAtom, linkLevelsAtom, linearAtom}: Props) {
                 summary={
                     <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
                         <AddIcon fontSize="small" sx={{color: 'success.main'}} />
-                        <Typography variant="subtitle2">Link To...</Typography>
+                        <Typography variant="subtitle2">{t('linkTo')}</Typography>
                     </Stack>
                 }
             />

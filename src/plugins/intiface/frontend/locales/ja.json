@@ -1,0 +1,23 @@
+{
+    "oscillation": "往復運動",
+    "preferPosition": "往復運動より絶対位置を優先する",
+    "position": "絶対位置",
+    "stroker": "ストローカーの詳細設定",
+    "velocity": "最大速度（単位/秒）",
+    "acceleration": "最大加速度（単位/秒²）",
+    "duration": "動作時間の倍率",
+    "minPosition": "最小位置",
+    "maxPosition": "最大位置",
+    "restPosition": "待機位置",
+    "restTime": "待機までの時間（秒）",
+    "subnet": "入力したIPアドレスはローカルネットワークの範囲外です。端末が同じルーターにWi-Fiで接続されていて、VPNを使用していないことを確認してください。",
+    "noIntiface": "Intifaceに接続されていません。",
+    "noDevices": "Intifaceにデバイスが接続されていません。",
+    "mdns": "mDNSを使う",
+    "mdnsHelp": "Intifaceアプリの「App Modes」タブで「Show Advanced/Experimental Settings」と「Broadcast Service Info via mDNS」をオンにしてください。",
+    "searching": "検索中…",
+    "server": "サーバーアドレス",
+    "lovense": "IntifaceでのLovense Connectの使用は非推奨で、現在は動作しない可能性が高いです。スマートフォンからLovense Connectを、PCからIntifaceをアンインストールし、スマートフォンのアプリストアからIntifaceをインストールすることをおすすめします。モバイル版IntifaceをLovense Connectの代わりに使えます。",
+    "deviceOffline": "このデバイスはIntifaceに接続されていません。",
+    "deviceUnavailable": "Intifaceに接続されていないため、このデバイスは使用できません。"
+}

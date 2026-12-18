@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React from 'react';
 import {Box, Slider, Typography} from '@mui/material';
 import {useAtom} from 'jotai';
@@ -11,7 +12,7 @@ export default function ConstantLinkEditor({linkAtom}: LinkEditorProps) {
     return (
         <Box>
             <Typography variant="body2" color="text.secondary" sx={{mb: 0.5}}>
-                Level ({Math.round(link.level * 100000) / 1000}%)
+                {t('level')} ({Math.round(link.level * 100000) / 1000}%)
             </Typography>
             <Slider
                 value={Math.round(link.level * 100000) / 1000}

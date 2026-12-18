@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React, {ReactNode} from "react";
 import {Alert, AlertColor, Box, Button, FormControl, FormControlLabel, FormHelperText, IconButton, InputAdornment, Stack, Switch, TextField, Typography} from "@mui/material";
 import {Delete as DeleteIcon} from "@mui/icons-material";
@@ -36,7 +37,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
     if (vrchat.diagnostics.hapticsDisabled) {
         alerts.push({
             severity: "warning",
-            content: "Haptics were disabled when this avatar was built. Enable haptics in VRCFury and rebuild the avatar.",
+            content: t('haptics'),
         });
     }
     if (vrchat.connected && !vrchat.diagnostics.hasSpsZones && !vrchat.diagnostics.hapticsDisabled) {
@@ -44,9 +45,8 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
             severity: "warning",
             content: (
                 <>
-                    Your current avatar contains no SPS zones. If this is unexpected, make sure you've added SPS sockets or an
-                    SPS-compatible prefab to the avatar in unity. If your avatar has old DPS, you can upgrade it to SPS using the{" "}
-                    <a href="https://vrcfury.com/sps/upgrade" target="_blank" rel="noreferrer">VRCFury "Upgrade DPS to SPS" utility</a>.
+                    {t('noZones')}
+                    <a href="https://vrcfury.com/sps/upgrade" target="_blank" rel="noreferrer">{t('upgrade')}</a>{t('upgradeEnd')}
                 </>
             ),
         });
@@ -54,43 +54,43 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
     if (vrchat.diagnostics.outdatedAvatarDetected) {
         alerts.push({
             severity: "warning",
-            content: "Your current avatar was created using an outdated version of SPS. Features may not work correctly or may be less effective.",
+            content: t('outdated'),
         });
     }
     if (vrchat.diagnostics.oscEnabled) {
         alerts.push({
             severity: "error",
-            content: "OSC is disabled in the in-game VRChat settings. This setting must be enabled. Enable it in the radial menu: Options > OSC > Enabled.",
+            content: t('oscDisabled'),
         });
     }
     if (vrchat.diagnostics.selfInteract) {
         alerts.push({
             severity: "error",
-            content: "Self-Interaction is disabled in the in-game VRChat settings. This setting must be enabled. Enable it in the quick menu: Settings > Users Allowed to Interact > Self Interact.",
+            content: t('selfDisabled'),
         });
     }
     if (vrchat.diagnostics.everyoneInteract) {
         alerts.push({
             severity: "warning",
-            content: "Interaction is not set to 'Everyone' in the in-game VRChat settings. You will not be able to interact with most players. Enable it in the quick menu: Settings > Users Allowed to Interact > Everyone.",
+            content: t('restricted'),
         });
     }
     if (!vrchat.diagnostics.loggingFull) {
         alerts.push({
             severity: "warning",
-            content: "Logging is not set to 'Full' in the in-game VRChat settings. This will prevent OGB from connecting to VRChat quickly, or at all in some cases. Set 'Logging' to 'Full' in VRChat's Settings > Debug.",
+            content: t('logging'),
         });
     }
     if (vrchat.diagnostics.oscStartup) {
         alerts.push({
             severity: "error",
-            content: `VRChat's logs indicate that its OSC failed to start: ${vrchat.diagnostics.oscStartupText ?? 'Unknown reason'}.`,
+            content: t('startFailed', {reason: vrchat.diagnostics.oscStartupText ?? t('unknownReason')}),
         });
     }
     if (!vrchat.diagnostics.logsFound) {
         alerts.push({
             severity: "warning",
-            content: "Could not find the VRChat log files. This can result in delayed initial connection, or complete failure if mDNS is not available.",
+            content: t('noLogs'),
         });
     }
 
@@ -99,11 +99,11 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
             severity: "error",
             content: (
                 <>
-                    Could not connect to VRChat OSCQuery HTTP server. Either:
+                    {t('httpFailed')}
                     <Box component="ul" sx={{m: 0, pl: 3}}>
-                        <Typography component="li" variant="body2">The game is closed</Typography>
-                        <Typography component="li" variant="body2">OSC is disabled in the in-game options</Typography>
-                        <Typography component="li" variant="body2">Something else is broken</Typography>
+                        <Typography component="li" variant="body2">{t('gameClosed')}</Typography>
+                        <Typography component="li" variant="body2">{t('oscOff')}</Typography>
+                        <Typography component="li" variant="body2">{t('otherIssue')}</Typography>
                     </Box>
                 </>
             ),
@@ -111,29 +111,29 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
     } else if (vrchat.diagnostics.oscqueryStatus === 'vrchatOscqueryBroadcastNotFound') {
         alerts.push({
             severity: "error",
-            content: "VRChat OSCQuery broadcast has not been found yet.",
+            content: t('broadcast'),
         });
     } else if (vrchat.diagnostics.oscqueryStatus === 'unknownError') {
         alerts.push({
             severity: "error",
-            content: "Unknown OSCQuery scan error occurred.",
+            content: t('scanFailed'),
         });
     } else if (vrchat.diagnostics.oscStatus === 'socketStarting') {
         alerts.push({
             severity: "error",
-            content: "OSC socket is starting...",
+            content: t('starting'),
         });
     } else if (vrchat.diagnostics.oscStatus === 'waitingForFirstPacket') {
         alerts.push({
             severity: "error",
             content: (
                 <>
-                    VRChat has not yet sent an OSC packet to OGB. Either:
+                    {t('firstPacket')}
                     <Box component="ul" sx={{m: 0, pl: 3}}>
-                        <Typography component="li" variant="body2">VRChat is closed</Typography>
-                        <Typography component="li" variant="body2">You haven't moved in game and your avatar has no changing parameters</Typography>
-                        <Typography component="li" variant="body2">OSC is disabled in the in-game options</Typography>
-                        <Typography component="li" variant="body2">OSCQuery isn't working or something else is broken</Typography>
+                        <Typography component="li" variant="body2">{t('closed')}</Typography>
+                        <Typography component="li" variant="body2">{t('noMotion')}</Typography>
+                        <Typography component="li" variant="body2">{t('oscOff')}</Typography>
+                        <Typography component="li" variant="body2">{t('queryIssue')}</Typography>
                     </Box>
                 </>
             ),
@@ -143,12 +143,12 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
             severity: "error",
             content: (
                 <>
-                    VRChat stopped sending OSC packets. Either:
+                    {t('stale')}
                     <Box component="ul" sx={{m: 0, pl: 3}}>
-                        <Typography component="li" variant="body2">The game is closed</Typography>
-                        <Typography component="li" variant="body2">You aren't moving in game and your avatar has no changing parameters</Typography>
-                        <Typography component="li" variant="body2">You just disabled OSC in the in-game options</Typography>
-                        <Typography component="li" variant="body2">Something else is broken</Typography>
+                        <Typography component="li" variant="body2">{t('gameClosed')}</Typography>
+                        <Typography component="li" variant="body2">{t('stationary')}</Typography>
+                        <Typography component="li" variant="body2">{t('disabledNow')}</Typography>
+                        <Typography component="li" variant="body2">{t('otherIssue')}</Typography>
                     </Box>
                 </>
             ),
@@ -158,20 +158,20 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
     if (!vrchat.connected && !alerts.some((alert) => alert.severity === "error")) {
         alerts.push({
             severity: "error",
-            content: "VRChat is disconnected."
+            content: t('disconnected')
         });
     }
 
     const diagnosticsText = [
-        `OGB OSC: ${vrchat.diagnostics.ogbOscPort ?? "n/a"}`,
-        `OGB OSCQ: ${vrchat.diagnostics.ogbOscqueryPort ?? "n/a"}`,
-        `OGB OSC status: ${vrchat.diagnostics.oscStatus}`,
-        `OGB bulk: ${vrchat.diagnostics.oscqueryWaitingForBulk ? "waiting" : "ready"}`,
-        `VRC OSCQ: ${vrchat.diagnostics.vrcOscqueryPort ?? "n/a"}`,
-        `VRC OSC: ${vrchat.diagnostics.vrcOscPort ?? "n/a"}`,
-        `VRC OSCQ status: ${vrchat.diagnostics.oscqueryStatus}`,
-        `Logs: ${vrchat.diagnostics.logsFound ? "found" : "missing"}`,
-        `Detected: ${vrchat.diagnostics.detectedVrcConfigDirs.join(", ") || "not found"}`,
+        `OGB OSC: ${vrchat.diagnostics.ogbOscPort ?? t('na')}`,
+        `OGB OSCQ: ${vrchat.diagnostics.ogbOscqueryPort ?? t('na')}`,
+        `${t('oscStatus')}: ${t(`status.${vrchat.diagnostics.oscStatus}`)}`,
+        `${t('bulk')}: ${vrchat.diagnostics.oscqueryWaitingForBulk ? t('waiting') : t('ready')}`,
+        `VRC OSCQ: ${vrchat.diagnostics.vrcOscqueryPort ?? t('na')}`,
+        `VRC OSC: ${vrchat.diagnostics.vrcOscPort ?? t('na')}`,
+        `${t('queryStatus')}: ${t(`status.${vrchat.diagnostics.oscqueryStatus}`)}`,
+        `${t('logFiles')}: ${vrchat.diagnostics.logsFound ? t('found') : t('missing')}`,
+        `${t('detected')}: ${vrchat.diagnostics.detectedVrcConfigDirs.join(", ") || t('notFound')}`,
     ].join(" | ");
 
     return (
@@ -199,15 +199,15 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                         sx={{bgcolor: 'action.hover'}}
                         summary={
                             <Stack spacing={0.25}>
-                                <Typography variant="subtitle2">Advanced VRChat Settings</Typography>
+                                <Typography variant="subtitle2">{t('advanced')}</Typography>
                                 <Typography variant="caption" color="text.secondary">
-                                    These do not need modified for most installations -- Use the defaults!
+                                    {t('defaults')}
                                 </Typography>
                             </Stack>
                         }
                     >
                         <Stack spacing={2}>
-                            <NotchedBox label="Use OSCQuery (Reduces conflicts with other OSC apps, but doesn't work on all systems)">
+                            <NotchedBox label={t('useQuery')}>
                                 <Switch
                                     checked={useOscQuery}
                                     onChange={(_, checked) => setUseOscQuery(checked)}
@@ -215,20 +215,20 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                             </NotchedBox>
                             <TextCommitInput
                                 value={maxLevelParam ?? ''}
-                                label="Expose Max Level as an Avatar Parameter (Unusual)"
-                                placeholder="Parameter Name"
+                                label={t('maxLevel')}
+                                placeholder={t('parameter')}
                                 onCommit={setMaxLevelParam}
                             />
                             <TextCommitInput
                                 value={vrcConfigDir ?? ''}
-                                label="VRChat Config Directory"
-                                placeholder="Auto-detected"
+                                label={t('directory')}
+                                placeholder={t('auto')}
                                 onCommit={setVrcConfigDir}
                             />
-                            <NotchedBox label="OSC Proxy">
+                            <NotchedBox label={t('proxy')}>
                                 <Stack spacing={1.25}>
                                     <Typography variant="caption" color="text.secondary">
-                                        Proxy raw OSC data to another port, for other apps that do not support OSCQuery
+                                        {t('proxyHelp')}
                                     </Typography>
                                     {oscProxy.length === 0 && (
                                         <TextField
@@ -236,16 +236,16 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                                             fullWidth
                                             spellCheck={false}
                                             value=""
-                                            placeholder="No proxy targets configured."
+                                            placeholder={t('noTargets')}
                                             disabled
                                         />
                                     )}
                                     {oscProxy.map((port, index) => (
                                         <TextCommitInput
                                             key={index}
-                                            label={`Target ${index + 1}`}
+                                            label={t('target', {n: index + 1})}
                                             value={port}
-                                            placeholder="ip:port"
+                                            placeholder={t('ipPort')}
                                             onCommit={value => {
                                                 setOscProxy(produce(oscProxy, draft => replaceAt(draft, index, value)));
                                             }}
@@ -253,7 +253,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                                                 <InputAdornment position="end">
                                                     <IconButton
                                                         color="error"
-                                                        aria-label={`Remove target ${index + 1}`}
+                                                        aria-label={t('removeTarget', {n: index + 1})}
                                                         onClick={() => setOscProxy(produce(oscProxy, draft => removeAt(draft, index)))}
                                                         edge="end"
                                                         size="small"
@@ -275,7 +275,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                                             sx={{textTransform: 'none'}}
                                             onClick={() => setOscProxy(produce(oscProxy, draft => pushItem(draft, '')))}
                                         >
-                                            Add target
+                                            {t('addTarget')}
                                         </Button>
                                     </Box>
                                 </Stack>
@@ -286,7 +286,7 @@ function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
                         expanded={diagnosticsExpanded}
                         onChange={setDiagnosticsExpanded}
                         sx={{bgcolor: 'action.hover'}}
-                        summary={<Typography variant="subtitle2">Diagnostics</Typography>}
+                        summary={<Typography variant="subtitle2">{t('diagnostics')}</Typography>}
                     >
                         <Typography variant="caption" color="text.secondary">
                             {diagnosticsText}

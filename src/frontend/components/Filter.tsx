@@ -1,3 +1,4 @@
+import {t} from '../messages';
 import React from "react";
 import {produce} from "immer";
 import {Button, IconButton, InputAdornment, Stack, TextField, Typography} from "@mui/material";
@@ -9,14 +10,14 @@ import {pushItem, removeAt, replaceAt} from "../../common/arrayDraft";
 interface Props {
     filter: OutputLinkFilter;
     itemLabel: string;
+    itemsLabel: string;
     suggestions?: string[];
     onChange: (next: OutputLinkFilter) => void;
 }
 
-export default function Filter({filter, itemLabel, suggestions, onChange}: Props) {
-    const itemLabelPlural = `${itemLabel}s`;
+export default function Filter({filter, itemLabel, itemsLabel, suggestions, onChange}: Props) {
     const idPlaceholder = `${itemLabel} ID`;
-    const includeAllLabel = filter.include.length === 0 ? `All ${itemLabelPlural}` : undefined;
+    const includeAllLabel = filter.include.length === 0 ? t('allItems', {item: itemsLabel}) : undefined;
 
     const setFilterItem = (field: 'include' | 'exclude', index: number, value: string) => onChange(produce(filter, (draft) => replaceAt(draft[field], index, value)));
 
@@ -62,7 +63,7 @@ export default function Filter({filter, itemLabel, suggestions, onChange}: Props
                             <InputAdornment position="end">
                                 <IconButton
                                     color="error"
-                                    aria-label={`Remove include ${index + 1}`}
+                                    aria-label={t('removeInclude', {n: index + 1})}
                                     onClick={() => removeFilterItem('include', index)}
                                     edge="end"
                                     size="small"
@@ -91,7 +92,7 @@ export default function Filter({filter, itemLabel, suggestions, onChange}: Props
                             <InputAdornment position="end">
                                 <IconButton
                                     color="error"
-                                    aria-label={`Remove exclude ${index + 1}`}
+                                    aria-label={t('removeExclude', {n: index + 1})}
                                     onClick={() => removeFilterItem('exclude', index)}
                                     edge="end"
                                     size="small"
@@ -112,7 +113,7 @@ export default function Filter({filter, itemLabel, suggestions, onChange}: Props
                             startIcon={<AddIcon fontSize="small" sx={{color: 'success.main'}} />}
                             onClick={() => addFilterItem('include')}
                         >
-                            Include
+                            {t('include')}
                         </Button>
                         <Button
                             type="button"
@@ -121,7 +122,7 @@ export default function Filter({filter, itemLabel, suggestions, onChange}: Props
                             startIcon={<RemoveIcon fontSize="small" sx={{color: 'error.main'}} />}
                             onClick={() => addFilterItem('exclude')}
                         >
-                            Exclude
+                            {t('exclude')}
                         </Button>
                     </Stack>
                 </Stack>

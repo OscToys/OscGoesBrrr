@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import React from "react";
 import {Button, Stack, Typography} from "@mui/material";
 import {Label as LabelIcon, Waves as WavesIcon} from "@mui/icons-material";
@@ -29,7 +30,7 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
                         <Stack sx={{minWidth: 0}}>
                             <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{output.name || output.id}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
-                                {pluginsById.get(output.plugin)?.name ?? 'Plugin Unavailable'}
+                                {pluginsById.get(output.plugin)?.name ?? t('pluginUnavailable')}
                             </Typography>
                         </Stack>
                     </Stack>
@@ -52,7 +53,7 @@ function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
                                 linkOutput({plugin: output.plugin, id: output.id});
                             }}
                         >
-                            Link
+                            {t('link')}
                         </Button>
                     </Stack>
                 </Stack>

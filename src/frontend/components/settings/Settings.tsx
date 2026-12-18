@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import {useEffect, useRef, useState} from 'react';
 import React from 'react';
 import SettingsBody from "./SettingsBody";
@@ -27,16 +28,16 @@ import {SettingsStateAtomProvider} from "./SettingsStateAtomContext";
 const dataFiles = [
     {
         id: 'config',
-        label: 'config',
-        resetLabel: 'settings',
+        label: t('config'),
+        resetLabel: t('settings'),
         filename: 'config.json',
         open: () => invokeIpc('config:open'),
         reset: () => invokeIpc('config:reset'),
     },
     {
         id: 'backendData',
-        label: 'backend data',
-        resetLabel: 'backend data',
+        label: t('backend'),
+        resetLabel: t('backend'),
         filename: 'backendData.json',
         open: () => invokeIpc('backendData:open'),
         reset: () => invokeIpc('backendData:reset'),
@@ -118,19 +119,19 @@ export default function Settings() {
                         {dataFiles.map(file => (
                             <Stack key={file.id} spacing={1}>
                                 <Button variant="outlined" onClick={() => file.open()}>
-                                    Open {file.label}
+                                    {t('openFile', {file: file.label})}
                                 </Button>
                                 <Button variant="contained" color="error" onClick={() => setResetTarget(file)}>
-                                    Reset {file.label}
+                                    {t('resetFile', {file: file.label})}
                                 </Button>
                             </Stack>
                         ))}
                     </Stack>
                 )}
 
-                {loadError && <Alert severity="error">{loadError}</Alert>}
-                {stateLoadError && <Alert severity="error">{stateLoadError}</Alert>}
-                {saveError && <Alert severity="error">{saveError}</Alert>}
+                {loadError && <Alert severity="error">{t('loadFailed')}<br/>{loadError}</Alert>}
+                {stateLoadError && <Alert severity="error">{t('stateFailed')}<br/>{stateLoadError}</Alert>}
+                {saveError && <Alert severity="error">{t('saveFailed')}<br/>{saveError}</Alert>}
                 {hasSettingsStateData && updateAvailable && dismissedUpdateKey !== `${updateAvailable.status}:${updateAvailable.version ?? ''}:${updateAvailable.downloadUrl ?? ''}` && (
                     <Alert
                         severity={updateAvailable.status === 'error' ? 'error' : 'warning'}
@@ -150,13 +151,14 @@ export default function Settings() {
                                         }}
                                     >
                                         {updateAvailable.status === 'downloading'
-                                            ? 'Downloading...'
+                                            ? t('downloading')
                                             : updateAvailable.status === 'installIpc'
-                                                ? 'Install'
-                                                : 'Download'}
+                                                ? t('install')
+                                                : t('download')}
                                     </Button>
                                 )}
                                 <IconButton
+                                    aria-label={t('dismiss')}
                                     size="small"
                                     color="inherit"
                                     onClick={() => {
@@ -169,15 +171,15 @@ export default function Settings() {
                         )}
                     >
                         {updateAvailable.status === 'error'
-                            ? 'Failed to check for updates'
-                            : `New update available: ${updateAvailable.version}`}
+                            ? t('updateFailed')
+                            : t('update', {version: updateAvailable.version ?? ''})}
                     </Alert>
                 )}
                 {!hasConfigData && !loadError && (
-                    <Alert severity="info">Loading configuration...</Alert>
+                    <Alert severity="info">{t('loadingConfig')}</Alert>
                 )}
                 {hasConfigData && !hasSettingsStateData && !stateLoadError && (
-                    <Alert severity="info">Loading settings state...</Alert>
+                    <Alert severity="info">{t('loadingSettings')}</Alert>
                 )}
 
                 {hasConfigData && hasSettingsStateData && !loadError && !stateLoadError && (
@@ -207,7 +209,7 @@ export default function Settings() {
                     transition: 'opacity 0.2s ease',
                 }}
             >
-                {saveState === 'saving' ? 'Saving...' : 'Saved'}
+                {saveState === 'saving' ? t('saving') : t('saved')}
             </Box>
 
             <Dialog
@@ -216,14 +218,17 @@ export default function Settings() {
                 aria-labelledby="reset-config-title"
                 aria-describedby="reset-config-description"
             >
-                <DialogTitle id="reset-config-title">Reset {resetTarget?.resetLabel}?</DialogTitle>
+                <DialogTitle id="reset-config-title">{t('confirmReset', {label: resetTarget?.resetLabel ?? ''})}</DialogTitle>
                 <DialogContent>
                     <DialogContentText id="reset-config-description">
-                        {`This will overwrite ${resetTarget?.filename} with default ${resetTarget?.resetLabel}.`}
+                        {t('overwrite', {
+                            file: resetTarget?.filename ?? '',
+                            label: resetTarget?.resetLabel ?? '',
+                        })}
                     </DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setResetTarget(undefined)}>Cancel</Button>
+                    <Button onClick={() => setResetTarget(undefined)}>{t('cancel')}</Button>
                     <Button
                         color="error"
                         variant="contained"
@@ -232,7 +237,7 @@ export default function Settings() {
                             setResetTarget(undefined);
                         }}
                     >
-                        Reset
+                        {t('reset')}
                     </Button>
                 </DialogActions>
             </Dialog>

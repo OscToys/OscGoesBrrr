@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import React, {useState} from 'react';
 import {produce} from 'immer';
 import {
@@ -38,8 +39,8 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
     const [addMutatorMenuAnchor, setAddMutatorMenuAnchor] = React.useState<HTMLElement | null>(null);
     const [link, setLink] = useAtom(linkAtom);
     const definition = findLinkDefinition(link);
-    const title = definition?.title?.(link) ?? definition?.label ?? `Unknown ${link.plugin}:${link.kind}`;
-    const summaryDetail = definition ? definition.summary(link) : 'Plugin Unavailable';
+    const title = definition?.title?.(link) ?? definition?.label ?? `${t('unknown')} ${link.plugin}:${link.kind}`;
+    const summaryDetail = definition ? definition.summary(link) : t('pluginUnavailable');
     const Editor = definition?.Editor;
     const formatPercent = (fraction: number) => Math.round(fraction * 100000) / 1000;
     const getMutators = () => definition?.modifiers?.get(link) ?? [];
@@ -48,8 +49,8 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
         setLink(definition.modifiers.set(link, produce(getMutators(), apply)));
     };
     const modifierLabels: Record<InputModifierKind, string> = {
-        scale: 'Scale',
-        deadZone: 'Dead Zone',
+        scale: t('scale'),
+        deadZone: t('deadZone'),
     };
     const mutatorOptions = (definition?.modifiers?.kinds ?? []).map(kind => ({kind, label: modifierLabels[kind]}));
     const availableMutatorOptions = mutatorOptions.filter(option => !getMutators().some(mutator => mutator.kind === option.kind));
@@ -101,12 +102,12 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
                         checked={link.enabled !== false}
                         onClick={event => event.stopPropagation()}
                         onChange={(_event, checked) => setLink({...link, enabled: checked})}
-                        slotProps={{input: {'aria-label': 'Enable link'}}}
+                        slotProps={{input: {'aria-label': t('enableLink')}}}
                     />
                     <IconButton
                         color="error"
                         size="small"
-                        aria-label="Remove link"
+                        aria-label={t('removeLink')}
                         onClick={(e) => {
                             e.stopPropagation();
                             removeLink(linkAtom);
@@ -120,7 +121,7 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
             <Stack spacing={1.25}>
                 {!definition && (
                     <Typography variant="body2" color="textSecondary">
-                        This link is inactive because no plugin handles it. Its settings are preserved.
+                        {t('missingLink')}
                     </Typography>
                 )}
                 {Editor && <Editor linkAtom={linkAtom} />}
@@ -142,17 +143,17 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
                                 <Stack spacing={1}>
                                     <Stack direction="row" sx={{justifyContent: 'space-between', alignItems: 'center'}}>
                                         <Typography variant="body2">
-                                            {mutator.kind === 'scale' ? `Scale (${formatPercent(mutator.scale)}%)`
-                                                : `Dead Zone (${formatPercent(mutator.level)}%)`}
+                                            {mutator.kind === 'scale' ? `${t('scale')} (${formatPercent(mutator.scale)}%)`
+                                                : `${t('deadZone')} (${formatPercent(mutator.level)}%)`}
                                         </Typography>
-                                        <IconButton size="small" color="error" aria-label="Remove modifier" onClick={removeThisMutator}>
+                                        <IconButton size="small" color="error" aria-label={t('removeModifier')} onClick={removeThisMutator}>
                                             <DeleteIcon fontSize="small" />
                                         </IconButton>
                                     </Stack>
                                     {mutator.kind === 'scale' && (
                                         <Box>
                                             <Typography variant="body2" color="text.secondary">
-                                                Increase or decrease the intensity of this link.
+                                                {t('scaleHelp')}
                                             </Typography>
                                             <Slider
                                                 value={formatPercent(mutator.scale)}
@@ -174,7 +175,7 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
                                     {mutator.kind === 'deadZone' && (
                                         <Box>
                                             <Typography variant="body2" color="text.secondary">
-                                                This level will be treated as 'zero', which can be helpful for filtering out very light touches.
+                                                {t('deadZoneHelp')}
                                             </Typography>
                                             <Slider
                                                 value={formatPercent(mutator.level)}
@@ -206,7 +207,7 @@ function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
                                     endIcon={<ArrowDropDownIcon />}
                                     onClick={(e) => setAddMutatorMenuAnchor(e.currentTarget)}
                                 >
-                                    Add Mutator
+                                    {t('addModifier')}
                                 </Button>
                                 <Menu
                                     anchorEl={addMutatorMenuAnchor}

@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React from 'react';
 import {Box, Stack, Switch, ToggleButton, ToggleButtonGroup, Typography} from '@mui/material';
 import {useAtom, useAtomValue} from 'jotai';
@@ -34,20 +35,27 @@ export default function VrchatLinkEditor({linkAtom}: LinkEditorProps) {
         if (isZoneLink(link)) setLink({...link, filter});
     };
     const isPlug = link.kind === 'vrchat.sps.plug';
-    const itemLabel = isPlug ? 'Plug' : link.kind === 'vrchat.sps.socket' ? 'Socket' : 'Touch Zone';
+    const itemLabel = isPlug ? t('plug') : link.kind === 'vrchat.sps.socket' ? t('socket') : t('touchZone');
+    const itemsLabel = isPlug ? t('plugs') : link.kind === 'vrchat.sps.socket' ? t('sockets') : t('touchZones');
     const interactions: {feature: InteractionFeature; label: string; othersOnly?: boolean}[] = link.kind === 'vrchat.sps.touch' ? [
-        {feature: 'hands', label: 'Hands / Feet / Head / SPS Plugs'},
+        {feature: 'hands', label: t('handsAndPlugs')},
     ] : [
-        {feature: isPlug ? 'sockets' : 'plugs', label: isPlug ? 'Sockets' : 'Plugs'},
-        {feature: 'hands', label: 'Hands / Feet / Head'},
-        {feature: isPlug ? 'plugs' : 'sockets', label: isPlug ? 'Plugs' : 'Sockets', othersOnly: true},
+        {feature: isPlug ? 'sockets' : 'plugs', label: isPlug ? t('sockets') : t('plugs')},
+        {feature: 'hands', label: t('hands')},
+        {feature: isPlug ? 'plugs' : 'sockets', label: isPlug ? t('plugs') : t('sockets'), othersOnly: true},
     ];
 
     return <>
         {isZoneLink(link) && <>
-            <Typography variant="subtitle2">{`Trigger when these ${itemLabel}s:`}</Typography>
-            <Filter filter={link.filter} itemLabel={itemLabel} suggestions={suggestions} onChange={setFilter} />
-            <Typography variant="subtitle2">are touched by:</Typography>
+            <Typography variant="subtitle2">{t('trigger', {item: itemsLabel})}</Typography>
+            <Filter
+                filter={link.filter}
+                itemLabel={itemLabel}
+                itemsLabel={itemsLabel}
+                suggestions={suggestions}
+                onChange={setFilter}
+            />
+            <Typography variant="subtitle2">{t('touchedBy')}</Typography>
             <Box
                 sx={{
                     display: 'grid',
@@ -78,26 +86,26 @@ export default function VrchatLinkEditor({linkAtom}: LinkEditorProps) {
                                     if (mode !== null) updateFeature(feature, {...interaction, mode});
                                 }}
                             >
-                                <ToggleButton value="off" color="standard">Off</ToggleButton>
-                                <ToggleButton value="movement">Movement</ToggleButton>
-                                <ToggleButton value="proximity">Proximity</ToggleButton>
+                                <ToggleButton value="off" color="standard">{t('off')}</ToggleButton>
+                                <ToggleButton value="movement">{t('movement')}</ToggleButton>
+                                <ToggleButton value="proximity">{t('proximity')}</ToggleButton>
                             </ToggleButtonGroup>}
                             <ToggleButtonGroup
                                 size="small"
                                 color="primary"
                                 value={othersOnly ? ['others'] : (['self', 'others'] as const).filter(party => interaction[party])}
-                                aria-label={`${label}: players`}
+                                aria-label={`${label}: ${t('players')}`}
                             >
                                 {!othersOnly && <ToggleButton
                                     value="self"
                                     onClick={() => updateFeature(feature, setInteractionParty(interaction, 'self', !interaction.self))}
-                                >My Own</ToggleButton>}
+                                >{t('self')}</ToggleButton>}
                                 <ToggleButton
                                     value="others"
                                     disabled={othersOnly}
                                     sx={{'&.Mui-disabled.Mui-selected': {color: 'primary.main'}}}
                                     onClick={() => updateFeature(feature, setInteractionParty(interaction, 'others', !interaction.others))}
-                                >Other Players</ToggleButton>
+                                >{t('others')}</ToggleButton>
                             </ToggleButtonGroup>
                         </Stack>
                     </Box>;
@@ -107,7 +115,7 @@ export default function VrchatLinkEditor({linkAtom}: LinkEditorProps) {
         {link.kind === 'vrchat.avatarParameter' && (
             <TextCommitInput
                 value={link.parameter}
-                placeholder="Parameter name"
+                placeholder={t('parameter')}
                 onCommit={value => setLink({...link, parameter: value.trim()})}
             />
         )}

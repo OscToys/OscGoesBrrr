@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import React, {useMemo, useState} from "react";
 import {OutputConfig} from "../../../common/application/configTypes";
 import {OutputDeviceInfo} from "../../../common/application/ipcContract";
@@ -45,7 +46,7 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
     const presentation = useAtomValue(presentationAtom);
     const Editor = plugin?.OutputEditor;
     const unknown = !Editor;
-    const displayName = presentation?.name ?? info?.name ?? (unknown ? `Unknown output ${outputPlugin}:${outputId}` : outputId);
+    const displayName = presentation?.name ?? info?.name ?? (unknown ? `${t('unknownOutput')} ${outputPlugin}:${outputId}` : outputId);
     const alerts = presentation?.alerts ?? [];
     const outputPercent = info && info.currentLevel > 0 ? Math.round(info.currentLevel * 100) : 0;
     return (
@@ -59,7 +60,7 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
                         <Stack sx={{minWidth: 0}}>
                             <Typography variant="h6" sx={{lineHeight: 1.25}} noWrap>{displayName}</Typography>
                             <Typography variant="caption" color="textDisabled" sx={{fontSize: '0.65rem', lineHeight: 1.25}} noWrap>
-                                {plugin?.name ?? 'Plugin Unavailable'}
+                                {plugin?.name ?? t('pluginUnavailable')}
                             </Typography>
                         </Stack>
                     </Stack>
@@ -79,13 +80,13 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
                             checked={enabled !== false}
                             onClick={event => event.stopPropagation()}
                             onChange={(_event, checked) => setEnabled(checked)}
-                            slotProps={{input: {'aria-label': 'Enable device'}}}
+                            slotProps={{input: {'aria-label': t('enableDevice')}}}
                         />
                         <IconButton
                             component="span"
                             color="error"
                             size="small"
-                            aria-label="Unlink output"
+                            aria-label={t('unlink')}
                             onClick={e => {
                                 e.stopPropagation();
                                 onDelete({plugin: outputPlugin, id: outputId});
@@ -99,7 +100,7 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
         >
             <Stack spacing={2}>
                 {unknown && (
-                    <Alert severity="warning">No plugin handles this output. Its settings are preserved.</Alert>
+                    <Alert severity="warning">{t('missingOutput')}</Alert>
                 )}
                 {alerts.map((alert, index) => (
                     <Alert key={index} severity={alert.severity}>{alert.content}</Alert>

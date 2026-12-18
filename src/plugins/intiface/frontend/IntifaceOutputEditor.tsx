@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React, {useMemo, useState} from 'react';
 import {Stack, Switch, Typography} from '@mui/material';
 import {atom, type PrimitiveAtom, type WritableAtom, useAtom, useAtomValue} from 'jotai';
@@ -84,15 +85,15 @@ export default function IntifaceOutputEditor({outputAtom: opaqueOutputAtom, info
                             sx={{bgcolor: 'action.hover'}}
                             summary={
                                 <Stack direction="row" spacing={1} sx={{alignItems: 'center'}}>
-                                    <Typography variant="subtitle2">Oscillation</Typography>
+                                    <Typography variant="subtitle2">{t('oscillation')}</Typography>
                                     <Switch
                                         size="small"
                                         sx={{my: '-4px'}}
                                         checked={preferLinear ?? false}
                                         onChange={(_e, checked) => setPreferLinear(checked)}
-                                        slotProps={{input: {'aria-label': 'Prefer absolute position over oscillation'}}}
+                                        slotProps={{input: {'aria-label': t('preferPosition')}}}
                                     />
-                                    <Typography variant="subtitle2">Absolute Position</Typography>
+                                    <Typography variant="subtitle2">{t('position')}</Typography>
                                 </Stack>
                             }
                         />
@@ -102,19 +103,19 @@ export default function IntifaceOutputEditor({outputAtom: opaqueOutputAtom, info
                             expanded={advancedExpanded}
                             onChange={setAdvancedExpanded}
                             sx={{bgcolor: 'action.hover'}}
-                            summary={<Typography variant="subtitle2">Advanced Stroker Settings</Typography>}
+                            summary={<Typography variant="subtitle2">{t('stroker')}</Typography>}
                         >
                             <Stack spacing={2}>
                                 <Stack direction={{xs: 'column', md: 'row'}} spacing={1.5}>
-                                    <NumberField label="Max Velocity (Units / Second)" valueAtom={linearMaxvAtom} placeholder="3" />
-                                    <NumberField label="Max Acceleration (Units / Second^2)" valueAtom={linearMaxaAtom} placeholder="20" />
-                                    <NumberField label="Duration Multiplier" valueAtom={linearDurationMultAtom} placeholder="1" />
+                                    <NumberField label={t('velocity')} valueAtom={linearMaxvAtom} placeholder="3" />
+                                    <NumberField label={t('acceleration')} valueAtom={linearMaxaAtom} placeholder="20" />
+                                    <NumberField label={t('duration')} valueAtom={linearDurationMultAtom} placeholder="1" />
                                 </Stack>
                                 <Stack direction={{xs: 'column', md: 'row'}} spacing={1.5}>
-                                    <NumberField label="Min Position" valueAtom={linearMinAtom} placeholder="0" />
-                                    <NumberField label="Max Position" valueAtom={linearMaxAtom} placeholder="1" />
-                                    <NumberField label="Resting Position" valueAtom={linearRestingPosAtom} placeholder="0" />
-                                    <NumberField label="Resting Time (seconds)" valueAtom={linearRestingTimeAtom} placeholder="3" />
+                                    <NumberField label={t('minPosition')} valueAtom={linearMinAtom} placeholder="0" />
+                                    <NumberField label={t('maxPosition')} valueAtom={linearMaxAtom} placeholder="1" />
+                                    <NumberField label={t('restPosition')} valueAtom={linearRestingPosAtom} placeholder="0" />
+                                    <NumberField label={t('restTime')} valueAtom={linearRestingTimeAtom} placeholder="3" />
                                 </Stack>
                             </Stack>
                         </MyAccordion>

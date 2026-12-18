@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React, {useEffect, useState} from "react";
 import {invokeIpc} from "../../../frontend/ipc";
 
@@ -29,8 +30,8 @@ export default function AvatarParams({...rest}: {
 
     if (values.size == 0) {
         return <div {...rest} style={{fontSize: "20px", padding: "40px", textAlign: "center"}}>
-            No data yet.<br/>
-            VRChat is probably still connecting.
+            {t('noData')}<br/>
+            {t('connecting')}
         </div>;
     }
 

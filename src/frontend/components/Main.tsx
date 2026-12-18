@@ -1,3 +1,5 @@
+import {changeLanguage, languagePreference, systemLanguage} from '../language';
+import {t} from '../messages';
 import React, {useState} from "react";
 import {PluginRuntimes} from '../plugins/PluginComponents';
 import {pluginPages, pluginNavigation} from '../plugins/plugins';
@@ -9,7 +11,11 @@ import {FontAwesomeIcon} from "@fortawesome/react-fontawesome";
 import { faDiscord } from "@fortawesome/free-brands-svg-icons";
 import {IconDefinition} from "@fortawesome/fontawesome-common-types";
 import {faHome, faTerminal} from "@fortawesome/free-solid-svg-icons";
+import {MenuItem, Select} from '@mui/material';
+import PublicIcon from '@mui/icons-material/Public';
 import PageErrorBoundary from "./PageErrorBoundary";
+
+const languageNames = {en: 'English', ja: '日本語'};
 
 export default function Main() {
     const [page,setPage] = useState<string>("home");
@@ -22,12 +28,12 @@ export default function Main() {
     }
 
     let pageContent: React.ReactNode = null;
-    let pageName = "Unknown";
+    let pageName = t('unknown');
     if (page == "home") {
-        pageName = "Home";
+        pageName = t('home');
         pageContent = <Settings/>;
     } else if (page == "logs") {
-        pageName = "Debug Logs";
+        pageName = t('logs');
         pageContent = <DebugLog/>;
     } else {
         const pluginPage = pluginPages.find(candidate => candidate.id === page);
@@ -44,11 +50,45 @@ export default function Main() {
             <header>
                 <img src={bannerPath} alt="OscGoesBrrr" draggable={false}/>
             </header>
-            {SelectButton("home", "Home", faHome)}
-            {SelectButton("logs", "Debug Logs", faTerminal)}
+            {SelectButton("home", t('home'), faHome)}
+            {SelectButton("logs", t('logs'), faTerminal)}
             {pluginPages.map(page => <React.Fragment key={page.id}>{SelectButton(page.id, page.label, page.icon)}</React.Fragment>)}
-            {SelectButton("discord", "Support Discord", faDiscord, () => window.open("https://osc.toys/discord", "_blank"))}
+            {SelectButton("discord", t('discord'), faDiscord, () => window.open("https://osc.toys/discord", "_blank"))}
             {pluginNavigation.map(item => <React.Fragment key={item.id}>{SelectButton(item.id, item.label, item.icon, () => window.open(item.href, "_blank"))}</React.Fragment>)}
+            <footer>
+                <Select
+                    variant="standard"
+                    disableUnderline
+                    displayEmpty
+                    fullWidth
+                    startAdornment={<PublicIcon sx={{
+                        position: 'absolute',
+                        left: 14,
+                        fontSize: 18,
+                        pointerEvents: 'none',
+                    }} />}
+                    inputProps={{'aria-label': t('language')}}
+                    value={languagePreference ?? ''}
+                    onChange={event => changeLanguage(event.target.value)}
+                    sx={{
+                        fontSize: 15,
+                        '& .MuiSelect-select': {py: 1, px: 5},
+                        '& .MuiSelect-icon': {right: 12, fontSize: 20},
+                        '&:hover, &.Mui-focused': {bgcolor: 'action.hover'},
+                    }}
+                    MenuProps={{
+                        anchorOrigin: {vertical: 'top', horizontal: 'center'},
+                        transformOrigin: {vertical: 'bottom', horizontal: 'center'},
+                        marginThreshold: 0,
+                        slotProps: {list: {dense: true}},
+                    }}
+                >
+                    <MenuItem value="">{t('system', {language: languageNames[systemLanguage]})}</MenuItem>
+                    {Object.entries(languageNames).map(([code, name]) => (
+                        <MenuItem key={code} value={code} lang={code}>{name}</MenuItem>
+                    ))}
+                </Select>
+            </footer>
         </div>
 
         <div className="rightColumn">

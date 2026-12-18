@@ -1,3 +1,4 @@
+import {t} from '../messages';
 import React from "react";
 import {Alert, Box, Button, Card, CardContent, Stack, Typography} from "@mui/material";
 
@@ -37,10 +38,10 @@ export default class PageErrorBoundary extends React.Component<Props, State> {
                 <Card>
                     <CardContent>
                         <Stack spacing={2}>
-                            <Typography variant="h5">Failed to load page</Typography>
-                            <Alert severity="error">{this.state.message || "Unknown error"}</Alert>
+                            <Typography variant="h5">{t('pageFailed')}</Typography>
+                            <Alert severity="error">{this.state.message || t('unknownError')}</Alert>
                             <Button variant="contained" onClick={this.retry} sx={{alignSelf: "flex-start"}}>
-                                Try Again
+                                {t('retry')}
                             </Button>
                         </Stack>
                     </CardContent>

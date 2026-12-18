@@ -1,3 +1,4 @@
+import {t} from './messages';
 import {faBarsStaggered, faCircleNodes} from '@fortawesome/free-solid-svg-icons';
 import type {FrontendPlugin, LinkDefinition} from '../../../frontend/plugins/Plugin';
 import VrchatSettingsSection from './VrchatSettingsSection';
@@ -12,7 +13,7 @@ const modifiers: LinkDefinition['modifiers'] = {
     set: (link, mutators) => isVrchatLink(link) ? {...link, mutators} : link,
 };
 
-const zoneLabels = ['SPS Plugs', 'SPS Sockets', 'SPS Touch Zones'];
+const zoneLabels = [t('spsPlugs'), t('spsSockets'), t('spsTouch')];
 const links: LinkDefinition[] = getDefaultLinks().map((link, index) => ({
     plugin: PLUGIN_ID,
     kind: link.kind,
@@ -26,7 +27,7 @@ const links: LinkDefinition[] = getDefaultLinks().map((link, index) => ({
 links.push({
     plugin: PLUGIN_ID,
     kind: 'vrchat.avatarParameter',
-    label: 'VRC Avatar Parameter',
+    label: t('avatarParam'),
     order: 5,
     create: () => ({plugin: PLUGIN_ID, kind: 'vrchat.avatarParameter', parameter: '', mutators: []}),
     summary: summarizeLink,
@@ -40,12 +41,12 @@ export default {
     Settings: VrchatSettingsSection,
     links,
     pages: [
-        {id: 'avatarParams', label: 'Avatar Debugger', icon: faBarsStaggered, Component: AvatarParams},
+        {id: 'avatarParams', label: t('avatarDebugger'), icon: faBarsStaggered, Component: AvatarParams},
     ],
     navigation: [
         {
             id: 'vrcgroup',
-            label: 'VRChat Group',
+            label: t('group'),
             icon: faCircleNodes,
             href: 'https://vrchat.com/home/group/grp_b64197f9-2d97-499a-93d3-1e3a37c944ae',
         },

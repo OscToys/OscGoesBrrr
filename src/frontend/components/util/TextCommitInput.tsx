@@ -31,6 +31,7 @@ export default function TextCommitInput({value, label, placeholder, helperText, 
         onCommit(next);
     };
     const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
             e.preventDefault();
             inputRef.current?.blur();

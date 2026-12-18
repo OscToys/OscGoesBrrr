@@ -1,3 +1,4 @@
+import {t} from './messages';
 import React from "react";
 import {Alert, AlertColor, Box, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
 import TextCommitInput from "../../../frontend/components/util/TextCommitInput";
@@ -36,20 +37,20 @@ function IntifaceSettingsSection({configAtom}: PluginSettingsProps) {
         if (!useIntifaceMdns && intifaceAddress !== undefined && intifaceAddressOffSubnet) {
             alerts.push({
                 severity: "error",
-                content: "The IP you entered is not on your local network. Make sure the device is on wifi, connected to the same router, and not using a VPN.",
+                content: t('subnet'),
             });
         } else {
             alerts.push({
                 severity: "error",
                 content: useIntifaceMdns ? (
                     <Stack spacing={0.5}>
-                        <div>Intiface is not connected.</div>
+                        <div>{t('noIntiface')}</div>
                     </Stack>
-                ) : "Intiface is not connected.",
+                ) : t('noIntiface'),
             });
         }
     } else if (!outputs.some((output) => output.connected)) {
-        alerts.push({severity: "warning", content: "No devices are connected to Intiface"});
+        alerts.push({severity: "warning", content: t('noDevices')});
     }
 
     return (
@@ -76,16 +77,16 @@ function IntifaceSettingsSection({configAtom}: PluginSettingsProps) {
                     }
                     label={
                         <Stack spacing={0}>
-                            <Typography>Use mDNS</Typography>
+                            <Typography>{t('mdns')}</Typography>
                             <Typography variant="caption">
-                                In the Intiface App's "App Modes" tab, you must enable "Show Advanced/Experimental Settings" and "Broadcast Service Info via mDNS"
+                                {t('mdnsHelp')}
                             </Typography>
                         </Stack>
                     }
                 />
                 <TextCommitInput
-                    value={useIntifaceMdns ? intifaceConnectedAddress ?? 'Searching ...' : intifaceAddress ?? ''}
-                    label="Server Address"
+                    value={useIntifaceMdns ? intifaceConnectedAddress ?? t('searching') : intifaceAddress ?? ''}
+                    label={t('server')}
                     placeholder="ws://localhost:12345"
                     disabled={useIntifaceMdns}
                     onCommit={setIntifaceAddress}

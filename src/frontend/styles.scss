@@ -45,11 +45,15 @@ textarea {
 }
 
 .leftColumn {
+    display: flex;
+    flex-direction: column;
     flex: 0 0 220px;
+    overflow-y: auto;
     user-select: none;
     border-right: 1px solid rgba(255,255,255,0.1);
 
     > header {
+        flex-shrink: 0;
         aspect-ratio: 619 / 130;
         overflow: clip;
         position: relative;
@@ -66,6 +70,9 @@ textarea {
     }
     > div {
         font-size: 20px;
+        &:lang(ja) {
+            font-size: 18px;
+        }
         line-height: 20px;
         padding: 10px;
         border-bottom: 1px solid rgba(255,255,255,0.1);
@@ -87,8 +94,13 @@ textarea {
             background-color: rgba(128,128,255,0.3);
         }
     }
+    > footer {
+        margin-top: auto;
+        border-top: 1px solid rgba(255,255,255,0.1);
+    }
 }
 
 .rightColumn {
+    min-width: 0;
     flex-grow: 1;
 }

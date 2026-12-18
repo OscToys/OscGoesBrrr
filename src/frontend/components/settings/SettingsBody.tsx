@@ -1,3 +1,4 @@
+import {t} from '../../messages';
 import React, {useCallback, useMemo, useState} from 'react';
 import {produce} from 'immer';
 import {Config, type OutputConfig} from '../../../common/application/configTypes';
@@ -138,15 +139,15 @@ function SettingsBody({
                 aria-labelledby="unlink-output-title"
                 aria-describedby="unlink-output-description"
             >
-                <DialogTitle id="unlink-output-title">Remove device?</DialogTitle>
+                <DialogTitle id="unlink-output-title">{t('removeDevice')}</DialogTitle>
                 <DialogContent>
                     <DialogContentText id="unlink-output-description">
-                        The configuration will be completely deleted. You can link it again later.
+                        {t('removeWarning')}
                     </DialogContentText>
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={cancelDeleteOutput}>Cancel</Button>
-                    <Button color="error" variant="contained" onClick={confirmDeleteOutput}>Remove</Button>
+                    <Button onClick={cancelDeleteOutput}>{t('cancel')}</Button>
+                    <Button color="error" variant="contained" onClick={confirmDeleteOutput}>{t('remove')}</Button>
                 </DialogActions>
             </Dialog>
         </Stack>

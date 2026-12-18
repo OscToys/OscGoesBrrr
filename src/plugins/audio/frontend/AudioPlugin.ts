@@ -1,16 +1,17 @@
+import {t} from './messages';
 import type {FrontendPlugin} from '../../../frontend/plugins/Plugin';
 import AudioHandler from './AudioHandler';
 import {isAudioLink, PLUGIN_ID} from '../shared/config';
 
 export default {
     id: PLUGIN_ID,
-    name: 'Audio',
+    name: t('audio'),
     Runtime: AudioHandler,
     links: [
         {
             plugin: PLUGIN_ID,
             kind: 'systemAudio',
-            label: 'System Audio (Unfinished Alpha)',
+            label: t('systemAudio'),
             order: 3,
             create: () => ({plugin: PLUGIN_ID, kind: 'systemAudio', mutators: []}),
             summary: () => '',
