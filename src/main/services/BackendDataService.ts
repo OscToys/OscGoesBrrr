@@ -4,7 +4,7 @@ import {app, shell} from 'electron';
 import {freeze} from "immer";
 import AbstractJsonStateService from './AbstractJsonStateService';
 import {handleIpc} from '../ipc';
-import {backendDataSchema} from './backendDataValidation';
+import {parseBackendData} from './backendDataValidation';
 import {recordDeviceHistory, type BackendData} from './backendDataTypes';
 import type {PluginDeviceHistoryData} from '../plugins/deviceHistory';
 
@@ -20,7 +20,7 @@ export default class BackendDataService extends AbstractJsonStateService<Backend
         super(
             path.join(app.getPath('userData'), 'backendData.json'),
             BackendDataService.DEFAULT_BACKEND_DATA,
-            backendDataSchema.parse,
+            parseBackendData,
         );
         this.registerIpcHandlers();
     }

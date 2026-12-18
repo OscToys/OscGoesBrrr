@@ -40,11 +40,13 @@ test('Vite eagerly discovers backend and frontend plugin entry points without im
         assert.equal(frontend.code.includes('AudioHandler.tsx'), false);
         assert.equal(frontend.code.includes('.test.ts'), false);
         assert.equal(frontend.code.includes('/main/'), false);
-        const {backendDataSchema} = await server.ssrLoadModule('/src/main/services/backendDataValidation.ts');
-        const item = {firstSeen: 1, lastSeen: 2, future: {keep: true}};
+        const {parseBackendData} = await server.ssrLoadModule('/src/main/services/backendDataValidation.ts');
+        const item = {future: {keep: true}, lastSeen: 2, firstSeen: 1};
         const saved = {version: 1, deviceHistory: {other: item}, extra: 'keep'};
-        assert.deepEqual(backendDataSchema.parse(saved), saved);
-        assert.throws(() => backendDataSchema.parse({
+        const original = JSON.stringify(saved);
+        assert.equal(parseBackendData(saved), saved);
+        assert.equal(JSON.stringify(saved), original);
+        assert.throws(() => parseBackendData({
             ...saved,
             deviceHistory: {other: {...item, intiface: {}}},
         }), /intiface/);

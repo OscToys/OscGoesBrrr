@@ -1,6 +1,7 @@
 import {configSchema, type Config, type OutputLink} from '../../common/application/configTypes';
 import {CONFIG_VERSION} from '../../common/application/configuration';
 import {getPluginConfigurations} from '../../common/application/pluginConfiguration';
+import {validateInPlace} from '../validateInPlace';
 
 type LinkValidator = (link: OutputLink) => boolean;
 interface PluginValidation {
@@ -17,9 +18,7 @@ const validators = new Map(Object.values(modules).map(module => [module.pluginId
 if (validators.size !== Object.keys(modules).length) throw new Error('Duplicate plugin validator ID');
 
 export function parseConfig(raw: unknown): Config {
-    configSchema.parse(raw);
-    // Validate in place so saving cannot drop or reorder opaque plugin data.
-    const config = raw as Config;
+    const config = validateInPlace(configSchema, raw);
     if (config.version !== CONFIG_VERSION) throw new Error(`Unsupported config version: ${config.version}`);
     if (Object.keys(config).some(key => !Object.hasOwn(configSchema.shape, key))) {
         throw new Error('Unknown top-level config key');
