@@ -1,6 +1,10 @@
 {
     "home": "Home",
     "logs": "Debug Logs",
+    "logsLive": "Live",
+    "logsPaused": "Paused",
+    "pauseLogs": "Pause",
+    "resumeLogs": "Resume",
     "discord": "Support Discord",
     "unknown": "Unknown",
     "pageFailed": "Failed to load page",

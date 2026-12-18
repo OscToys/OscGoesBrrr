@@ -4,6 +4,7 @@ import React, {useState} from "react";
 import {PluginRuntimes} from '../plugins/PluginComponents';
 import {pluginPages, pluginNavigation} from '../plugins/plugins';
 import bannerPath from '../../icons/ogb-banner.svg?no-inline';
+import {version} from '../../../package.json';
 import Settings from "./settings/Settings";
 import classNames from "classnames";
 import DebugLog from "./DebugLog";
@@ -43,19 +44,23 @@ export default function Main() {
         }
     }
 
-    return <div style={{display: 'flex', flexDirection: 'row', height: '100%'}}>
+    return <div className="mainWindow">
         <PluginRuntimes />
 
-        <div className="leftColumn">
-            <header>
+        <header>
+            <div className="titleBarDragArea">
                 <img src={bannerPath} alt="OscGoesBrrr" draggable={false}/>
-            </header>
+            </div>
+        </header>
+
+        <div className="leftColumn">
             {SelectButton("home", t('home'), faHome)}
             {SelectButton("logs", t('logs'), faTerminal)}
             {pluginPages.map(page => <React.Fragment key={page.id}>{SelectButton(page.id, page.label, page.icon)}</React.Fragment>)}
             {SelectButton("discord", t('discord'), faDiscord, () => window.open("https://osc.toys/discord", "_blank"))}
             {pluginNavigation.map(item => <React.Fragment key={item.id}>{SelectButton(item.id, item.label, item.icon, () => window.open(item.href, "_blank"))}</React.Fragment>)}
             <footer>
+                <div className="version">v{version}</div>
                 <Select
                     variant="standard"
                     disableUnderline

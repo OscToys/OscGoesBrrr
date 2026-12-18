@@ -1,10 +1,25 @@
 import {t} from './messages';
-import React, {useEffect, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
+import SearchIcon from '@mui/icons-material/Search';
 import {invokeIpc} from "../../../frontend/ipc";
+import './AvatarParams.scss';
 
-export default function AvatarParams({...rest}: {
-} & React.HTMLAttributes<HTMLDivElement>) {
-    const [values,setValues] = useState(new Map<string,unknown>());
+const Parameter = React.memo(function Parameter({name, value}: {
+    name: string;
+    value: unknown;
+}) {
+    return <div>
+        <dt>{name}</dt>
+        <dd data-boolean={typeof value === 'boolean' ? String(value) : undefined}>
+            {String(value)}
+        </dd>
+    </div>;
+});
+
+export default function AvatarParams() {
+    const [values, setValues] = useState(new Map<string, unknown>());
+    const [query, setQuery] = useState('');
+    const list = useRef<HTMLDListElement>(null);
 
     useEffect(() => {
         let destroyed = false;
@@ -28,21 +43,37 @@ export default function AvatarParams({...rest}: {
         };
     }, []);
 
-    if (values.size == 0) {
-        return <div {...rest} style={{fontSize: "20px", padding: "40px", textAlign: "center"}}>
-            {t('noData')}<br/>
-            {t('connecting')}
-        </div>;
-    }
+    const tokens = query.toLowerCase().match(/\S+/g) ?? [];
+    const names = Array.from(values.keys())
+        .filter(name => {
+            const lower = name.toLowerCase();
+            return tokens.every(token => lower.includes(token));
+        })
+        .sort((a, b) => a.localeCompare(b));
 
-    return <div {...rest} style={{fontSize: "12px", columnWidth: "300px", padding: "10px"}}>
-        {Array.from(values.entries())
-            .sort(([ak,av],[bk,bv]) => ak.localeCompare(bk))
-            .map(([key,value]) => {
-                let valueColor = "#999";
-                if (value === true) valueColor = "#0f0";
-                if (value === false) valueColor = "#f00";
-                return <div key={key}><span style={{color: "#999"}}>{key}</span>=<span style={{color: valueColor}}>{value+""}</span></div>;
-        })}
+    return <div className="avatarParams">
+        <label>
+            <SearchIcon fontSize="small"/>
+            <input
+                type="search"
+                aria-label={t('searchParameters')}
+                placeholder={t('searchParameters')}
+                value={query}
+                onChange={event => {
+                    setQuery(event.target.value);
+                    if (list.current) list.current.scrollTop = 0;
+                }}
+            />
+            <span>{names.length} / {values.size}</span>
+        </label>
+        {names.length > 0 ? (
+            <dl ref={list}>
+                {names.map(name => <Parameter key={name} name={name} value={values.get(name)}/>)}
+            </dl>
+        ) : (
+            <div role="status">
+                {values.size === 0 ? <>{t('noData')}<br/>{t('connecting')}</> : t('noMatchingParameters')}
+            </div>
+        )}
     </div>;
 }

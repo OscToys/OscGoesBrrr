@@ -1,4 +1,4 @@
-import {t} from '../../messages';
+import {useTranslation} from '../../messages';
 import React, {useCallback, useMemo, useState} from 'react';
 import {produce} from 'immer';
 import {Config, type OutputConfig} from '../../../common/application/configTypes';
@@ -33,6 +33,7 @@ function SettingsBody({
     configAtom,
     settingsStateAtom,
 }: Props) {
+    const t = useTranslation();
     const [pendingDeleteOutput, setPendingDeleteOutput] = useState<OutputIdentity | null>(null);
     const configuredOutputsAtom = useMemo(() => focusKeyAtom(configAtom, 'outputs'), [configAtom]);
     const outputInfosAtom = useMemo(() => selectAtom(settingsStateAtom, (state) => state.outputs), [settingsStateAtom]);

@@ -1,4 +1,4 @@
-import {t} from '../../messages';
+import {useTranslation} from '../../messages';
 import React, {useState} from 'react';
 import {produce} from 'immer';
 import {
@@ -35,6 +35,7 @@ interface Props {
 }
 
 function OutputLinkEditor({linkAtom, activeLevel, removeLink}: Props) {
+    const t = useTranslation();
     const [expanded, setExpanded] = useState(false);
     const [addMutatorMenuAnchor, setAddMutatorMenuAnchor] = React.useState<HTMLElement | null>(null);
     const [link, setLink] = useAtom(linkAtom);

@@ -5,13 +5,13 @@ import {isAudioLink, PLUGIN_ID} from '../shared/config';
 
 export default {
     id: PLUGIN_ID,
-    name: t('audio'),
+    get name() { return t('audio'); },
     Runtime: AudioHandler,
     links: [
         {
             plugin: PLUGIN_ID,
             kind: 'systemAudio',
-            label: t('systemAudio'),
+            get label() { return t('systemAudio'); },
             order: 3,
             create: () => ({plugin: PLUGIN_ID, kind: 'systemAudio', mutators: []}),
             summary: () => '',

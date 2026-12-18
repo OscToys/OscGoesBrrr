@@ -1,5 +1,7 @@
 {
     "avatarDebugger": "アバターデバッグ",
+    "searchParameters": "名前で絞り込み",
+    "noMatchingParameters": "一致するパラメーターがありません。",
     "group": "VRChatグループ",
     "noData": "まだデータがありません。",
     "connecting": "VRChatに接続中の可能性があります。",

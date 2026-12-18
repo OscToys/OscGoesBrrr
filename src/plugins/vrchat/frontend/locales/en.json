@@ -1,5 +1,7 @@
 {
     "avatarDebugger": "Avatar Debugger",
+    "searchParameters": "Filter by name",
+    "noMatchingParameters": "No matching parameters.",
     "group": "VRChat Group",
     "noData": "No data yet.",
     "connecting": "VRChat is probably still connecting.",

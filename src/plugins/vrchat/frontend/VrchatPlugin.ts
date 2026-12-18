@@ -13,11 +13,11 @@ const modifiers: LinkDefinition['modifiers'] = {
     set: (link, mutators) => isVrchatLink(link) ? {...link, mutators} : link,
 };
 
-const zoneLabels = [t('spsPlugs'), t('spsSockets'), t('spsTouch')];
+const zoneLabels = ['spsPlugs', 'spsSockets', 'spsTouch'] as const;
 const links: LinkDefinition[] = getDefaultLinks().map((link, index) => ({
     plugin: PLUGIN_ID,
     kind: link.kind,
-    label: zoneLabels[index]!,
+    get label() { return t(zoneLabels[index]!); },
     order: index,
     create: () => structuredClone(link),
     summary: summarizeLink,
@@ -27,7 +27,7 @@ const links: LinkDefinition[] = getDefaultLinks().map((link, index) => ({
 links.push({
     plugin: PLUGIN_ID,
     kind: 'vrchat.avatarParameter',
-    label: t('avatarParam'),
+    get label() { return t('avatarParam'); },
     order: 5,
     create: () => ({plugin: PLUGIN_ID, kind: 'vrchat.avatarParameter', parameter: '', mutators: []}),
     summary: summarizeLink,
@@ -41,12 +41,17 @@ export default {
     Settings: VrchatSettingsSection,
     links,
     pages: [
-        {id: 'avatarParams', label: t('avatarDebugger'), icon: faBarsStaggered, Component: AvatarParams},
+        {
+            id: 'avatarParams',
+            get label() { return t('avatarDebugger'); },
+            icon: faBarsStaggered,
+            Component: AvatarParams,
+        },
     ],
     navigation: [
         {
             id: 'vrcgroup',
-            label: t('group'),
+            get label() { return t('group'); },
             icon: faCircleNodes,
             href: 'https://vrchat.com/home/group/grp_b64197f9-2d97-499a-93d3-1e3a37c944ae',
         },

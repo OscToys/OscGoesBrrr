@@ -5,12 +5,12 @@ import {isConstantLink, PLUGIN_ID} from '../shared/config';
 
 export default {
     id: PLUGIN_ID,
-    name: t('constant'),
+    get name() { return t('constant'); },
     links: [
         {
             plugin: PLUGIN_ID,
             kind: 'constant',
-            label: t('constant'),
+            get label() { return t('constant'); },
             order: 4,
             create: () => ({plugin: PLUGIN_ID, kind: 'constant', level: 0.1}),
             summary: link => isConstantLink(link) ? `${Math.round(link.level * 100000) / 1000}%` : '',

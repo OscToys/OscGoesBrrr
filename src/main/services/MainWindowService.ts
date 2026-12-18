@@ -38,6 +38,12 @@ export default class MainWindowService {
         const created = this.mainWindow = new BrowserWindow({
             width: 1024,
             height: 768,
+            titleBarStyle: 'hidden',
+            titleBarOverlay: {
+                color: '#00000000',
+                symbolColor: '#ffffff',
+                height: 46,
+            },
             webPreferences: {
                 preload: path.join(app.getAppPath(), 'out/preload/index.cjs'),
             },

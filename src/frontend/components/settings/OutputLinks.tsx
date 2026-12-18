@@ -1,4 +1,4 @@
-import {t} from '../../messages';
+import {useTranslation} from '../../messages';
 import React, {useCallback, useMemo, useState} from 'react';
 import {produce} from 'immer';
 import {OutputLink} from '../../../common/application/configTypes';
@@ -23,6 +23,7 @@ import type {LinkDefinition} from '../../plugins/Plugin';
 import {LinearOutputContext} from './LinkOutputContext';
 
 function OutputLinks({linksAtom, linkLevelsAtom, linearAtom}: Props) {
+    const t = useTranslation();
     const [addLinkMenuAnchor, setAddLinkMenuAnchor] = useState<HTMLElement | null>(null);
     const linkAtomsAtom = useMemo(
         () => splitAtom(linksAtom),

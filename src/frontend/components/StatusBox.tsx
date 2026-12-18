@@ -1,61 +1,35 @@
-import React, {useEffect, useRef, useState} from "react";
-import {useLatest} from "react-use";
+import React, {useEffect, useLayoutEffect, useRef, useState} from "react";
 import {invokeIpc, onIpc} from "../ipc";
 
-/*
-export default function StatusBox({getCmd, ...rest}: {
-    getCmd: 'oscStatus:get'
-} & React.HTMLAttributes<HTMLTextAreaElement>) {
-    const [status,setStatus] = useState("");
-
-    useEffect(() => {
-        let destroyed = false;
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        async function update() {
-            try {
-                const status = await invokeIpc(getCmd);
-                if (destroyed) return;
-                setStatus(status);
-            } catch (error) {
-                if (destroyed) return;
-                console.error(`Failed to poll ${getCmd}`, error);
-            } finally {
-                if (!destroyed) timer = setTimeout(update, 100);
-            }
-        }
-        update();
-        return () => {
-            destroyed = true;
-            if (timer !== undefined) clearTimeout(timer);
-        };
-    }, [getCmd]);
-
-    return <FreezingBox
-        body={status}
-        {...rest}
-    />;
+interface LogBoxProps {
+    paused: boolean;
+    onPause: () => void;
+    'aria-label': string;
 }
- */
 
-export function LogBox({...rest}: {
-} & React.HTMLAttributes<HTMLTextAreaElement>) {
-    const [status,setStatus] = useState("");
+export function LogBox({paused, onPause, ...rest}: LogBoxProps) {
+    const area = useRef<HTMLTextAreaElement>(null);
+    const lines = useRef<string[]>([]);
+    const dirty = useRef(false);
+    const [content, setContent] = useState("");
 
     useEffect(() => {
-        const lines: string[] = [];
+        const buffer = lines.current;
         let destroyed = false;
-        async function loadHistory() {
-            const history = await invokeIpc('log:history');
-            if (destroyed) return;
-            lines.push(...history);
-            while (lines.length > 1000) lines.shift();
-            setStatus(lines.join('\n'));
+        function trimBuffer() {
+            if (buffer.length > 1000) buffer.splice(0, buffer.length - 1000);
+            dirty.current = true;
         }
-        loadHistory();
-        const offLine = onIpc('log:line', (text) => {
-            lines.push(...text.split('\n'));
-            while (lines.length > 1000) lines.shift();
-            setStatus(lines.join('\n'));
+
+        invokeIpc('log:history').then(history => {
+            if (destroyed) return;
+            // Live lines may have arrived while the history request was pending.
+            buffer.unshift(...history);
+            trimBuffer();
+        });
+        const offLine = onIpc('log:line', text => {
+            buffer.push(text);
+            trimBuffer();
         });
         return () => {
             offLine();
@@ -63,54 +37,48 @@ export function LogBox({...rest}: {
         };
     }, []);
 
-    return <FreezingBox
-        body={status}
-        scrollOnChange={true}
-        {...rest}
-    />;
-}
-
-function FreezingBox({body, scrollOnChange = false, ...rest}: {
-    body: string,
-    scrollOnChange?: boolean
-} & React.HTMLAttributes<HTMLTextAreaElement>) {
-    const latestContent = useLatest(body);
-    const [liveContent,setLiveContent] = useState(body);
-    const lastMouse = useRef(0);
-    const area = useRef<HTMLTextAreaElement>(null);
-
-    function resetFreezeTimer() {
-        lastMouse.current = Date.now();
-    }
-    function resetFreezeTimerIfFrozen() {
-        if (lastMouse.current > Date.now() - 2000) lastMouse.current = Date.now();
-    }
-    useEffect(() => {
-        function update() {
-            if (lastMouse.current < Date.now() - 2000) {
-                setLiveContent(latestContent.current);
-            }
+    // Keep buffering while paused, without replacing the selected text.
+    useLayoutEffect(() => {
+        if (paused) return;
+        function flush() {
+            if (!dirty.current) return;
+            dirty.current = false;
+            setContent(lines.current.join('\n'));
         }
-        const timer = setInterval(update, 100);
-        return () => {
-            clearInterval(timer);
+        flush();
+        const timer = setInterval(flush, 100);
+        return () => clearInterval(timer);
+    }, [paused]);
+
+    useLayoutEffect(() => {
+        const el = area.current;
+        if (!el || paused) return;
+        if (el.selectionStart !== el.selectionEnd) {
+            el.setSelectionRange(el.value.length, el.value.length);
+        }
+        el.scrollTop = el.scrollHeight;
+    }, [content, paused]);
+
+    useLayoutEffect(() => {
+        const el = area.current;
+        if (!el || paused) return;
+        const checkSelection = () => {
+            if (el.selectionStart !== el.selectionEnd) onPause();
         };
-    }, [latestContent]);
-    useEffect(() => {
-        if (scrollOnChange && area.current) {
-            area.current.scrollTop = area.current.scrollHeight;
-        }
-    }, [liveContent]);
+        el.addEventListener('selectionchange', checkSelection);
+        return () => el.removeEventListener('selectionchange', checkSelection);
+    }, [onPause, paused]);
 
     return <textarea
         style={{flex: 1}}
         readOnly
         spellCheck={false}
         wrap="on"
-        onMouseMove={resetFreezeTimerIfFrozen}
-        onMouseDown={resetFreezeTimer}
-        onScroll={resetFreezeTimer}
-        value={liveContent}
+        onMouseDown={onPause}
+        onScroll={({currentTarget: el}) => {
+            if (el.scrollTop + el.clientHeight < el.scrollHeight - 1) onPause();
+        }}
+        value={content}
         ref={area}
         {...rest}
     />;

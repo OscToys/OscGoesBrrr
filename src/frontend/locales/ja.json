@@ -1,6 +1,10 @@
 {
     "home": "ホーム",
     "logs": "デバッグログ",
+    "logsLive": "更新中",
+    "logsPaused": "一時停止中",
+    "pauseLogs": "一時停止",
+    "resumeLogs": "再開",
     "discord": "サポートDiscord",
     "unknown": "不明",
     "pageFailed": "ページを読み込めませんでした",

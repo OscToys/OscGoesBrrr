@@ -28,16 +28,16 @@ import {SettingsStateAtomProvider} from "./SettingsStateAtomContext";
 const dataFiles = [
     {
         id: 'config',
-        label: t('config'),
-        resetLabel: t('settings'),
+        get label() { return t('config'); },
+        get resetLabel() { return t('settings'); },
         filename: 'config.json',
         open: () => invokeIpc('config:open'),
         reset: () => invokeIpc('config:reset'),
     },
     {
         id: 'backendData',
-        label: t('backend'),
-        resetLabel: t('backend'),
+        get label() { return t('backend'); },
+        get resetLabel() { return t('backend'); },
         filename: 'backendData.json',
         open: () => invokeIpc('backendData:open'),
         reset: () => invokeIpc('backendData:reset'),
@@ -112,7 +112,7 @@ export default function Settings() {
     }, []);
 
     return (
-        <Box sx={{p: 2, overflowY: 'auto', height: '100%', bgcolor: 'background.default'}}>
+        <Box sx={{p: 2, overflowY: 'auto', height: '100%'}}>
             <Stack spacing={2}>
                 {devToolsUnlocked && (
                     <Stack direction={{xs: 'column', sm: 'row'}} spacing={1.25} sx={{alignItems: 'flex-start'}}>

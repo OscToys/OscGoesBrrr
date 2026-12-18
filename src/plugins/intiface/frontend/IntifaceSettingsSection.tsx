@@ -1,4 +1,4 @@
-import {t} from './messages';
+import {useTranslation} from './messages';
 import React from "react";
 import {Alert, AlertColor, Box, FormControlLabel, Stack, Switch, Typography} from "@mui/material";
 import TextCommitInput from "../../../frontend/components/util/TextCommitInput";
@@ -13,6 +13,7 @@ import {focusKeyAtom, pluginConfigAtom} from '../../../frontend/utils/atomUtils'
 import {PLUGIN_ID, type IntifaceConfig} from '../shared/config';
 
 function IntifaceSettingsSection({configAtom}: PluginSettingsProps) {
+    const t = useTranslation();
     const settingsAtom = React.useMemo(() => pluginConfigAtom<IntifaceConfig>(configAtom, PLUGIN_ID), [configAtom]);
     const [expanded, onChange] = React.useState(false);
     const intifaceAddressAtom = React.useMemo(() => focusKeyAtom(settingsAtom, 'intifaceAddress'), [settingsAtom]);

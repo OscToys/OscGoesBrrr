@@ -1,4 +1,4 @@
-import {t} from './messages';
+import {useTranslation} from './messages';
 import React, {ReactNode} from "react";
 import {Alert, AlertColor, Box, Button, FormControl, FormControlLabel, FormHelperText, IconButton, InputAdornment, Stack, Switch, TextField, Typography} from "@mui/material";
 import {Delete as DeleteIcon} from "@mui/icons-material";
@@ -17,6 +17,7 @@ import {focusKeyAtom, pluginConfigAtom} from '../../../frontend/utils/atomUtils'
 import {PLUGIN_ID, type VrchatConfig} from '../shared/config';
 
 function VrchatSettingsSection({configAtom}: PluginSettingsProps) {
+    const t = useTranslation();
     const settingsAtom = React.useMemo(() => pluginConfigAtom<VrchatConfig>(configAtom, PLUGIN_ID), [configAtom]);
     const [expanded, onChange] = React.useState(false);
     const useOscQueryAtom = React.useMemo(() => focusKeyAtom(settingsAtom, 'useOscQuery'), [settingsAtom]);

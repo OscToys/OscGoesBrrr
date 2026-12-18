@@ -1,4 +1,4 @@
-import {t} from '../../messages';
+import {useTranslation} from '../../messages';
 import React, {useMemo, useState} from "react";
 import {OutputConfig} from "../../../common/application/configTypes";
 import {OutputDeviceInfo} from "../../../common/application/ipcContract";
@@ -24,6 +24,7 @@ interface Props {
 }
 
 function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
+    const t = useTranslation();
     const [expanded, setExpanded] = useState(false);
     const linksAtom = useMemo(() => focusKeyAtom(outputAtom, 'links'), [outputAtom]);
     const enabledAtom = useMemo(() => focusKeyAtom(outputAtom, 'enabled'), [outputAtom]);
@@ -41,7 +42,7 @@ function ConfiguredOutputRow({outputAtom, infoAtom, onDelete}: Props) {
             info: infoAtom,
             settings: settingsStateAtom,
         }) ?? atom(undefined),
-        [plugin, outputIdAtom, infoAtom, settingsStateAtom],
+        [plugin, outputIdAtom, infoAtom, settingsStateAtom, t],
     );
     const presentation = useAtomValue(presentationAtom);
     const Editor = plugin?.OutputEditor;

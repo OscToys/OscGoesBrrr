@@ -44,30 +44,94 @@ textarea {
     resize: none;
 }
 
-.leftColumn {
+.debugLog {
     display: flex;
     flex-direction: column;
-    flex: 0 0 220px;
-    overflow-y: auto;
-    user-select: none;
-    border-right: 1px solid rgba(255,255,255,0.1);
+    gap: 12px;
+    height: 100%;
+    padding: 16px;
+
+    .logToolbar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        font-size: 14px;
+
+        > span::before {
+            content: '';
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            margin: 0 8px 1px 2px;
+            border-radius: 50%;
+            background: #66bb6a;
+        }
+
+        > .paused::before {
+            background: #ffb74d;
+        }
+    }
+
+    > textarea {
+        min-height: 0;
+        min-width: 0;
+        padding: 12px 16px;
+        border: 1px solid rgba(255,255,255,0.12);
+        border-radius: 8px;
+        background: #151515;
+        color: #d8dce3;
+        font: 14px/1.55 "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+
+        &:focus-visible {
+            outline: 1px solid #5fa3ff;
+            outline-offset: -1px;
+        }
+    }
+}
+
+.mainWindow {
+    --sidebar-background: #111;
+    background: #0c0c0c;
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    height: 100%;
 
     > header {
-        flex-shrink: 0;
-        aspect-ratio: 619 / 130;
+        grid-column: 1 / -1;
+        background: var(--sidebar-background);
+        box-shadow: inset 0 -1px rgba(255,255,255,0.1);
+    }
+
+    .titleBarDragArea {
+        margin-left: env(titlebar-area-x, 0px);
+        width: env(titlebar-area-width, 100%);
+        height: env(titlebar-area-height, 46px);
         overflow: clip;
-        position: relative;
+        user-select: none;
+        app-region: drag;
 
         // Render at twice the size to smooth the lettering at 1x in Chromium.
         > img {
-            position: absolute;
+            display: block;
             width: auto;
             height: 200%;
-            transform: translateX(-2px) scale(.5);
+            transform: scale(.5);
             transform-origin: top left;
             will-change: transform;
         }
     }
+}
+
+.leftColumn {
+    background: var(--sidebar-background);
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    user-select: none;
+    border-right: 1px solid rgba(255,255,255,0.1);
     > div {
         font-size: 20px;
         &:lang(ja) {
@@ -96,11 +160,13 @@ textarea {
     }
     > footer {
         margin-top: auto;
-        border-top: 1px solid rgba(255,255,255,0.1);
-    }
-}
 
-.rightColumn {
-    min-width: 0;
-    flex-grow: 1;
+        .version {
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+            text-align: center;
+            color: #aaa;
+            font-size: 13px;
+        }
+    }
 }

@@ -1,4 +1,4 @@
-import {t} from '../../messages';
+import {useTranslation} from '../../messages';
 import React from "react";
 import {Button, Stack, Typography} from "@mui/material";
 import {Label as LabelIcon, Waves as WavesIcon} from "@mui/icons-material";
@@ -15,6 +15,7 @@ interface Props {
 }
 
 function UnconfiguredOutputRow({outputAtom, linkOutputAtom}: Props) {
+    const t = useTranslation();
     const output = useAtomValue(outputAtom);
     const linkOutput = useSetAtom(linkOutputAtom);
     if (!output) return null;

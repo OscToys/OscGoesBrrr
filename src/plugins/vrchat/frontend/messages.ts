@@ -1,4 +1,4 @@
-import {i18n} from '../../../frontend/language';
+import {createTranslations, i18n} from '../../../frontend/language';
 import en from './locales/en.json';
 import ja from './locales/ja.json';
 
@@ -11,4 +11,4 @@ declare module 'i18next' {
 i18n.addResourceBundle('en', 'vrchat', en);
 i18n.addResourceBundle('ja', 'vrchat', ja);
 
-export const t = i18n.getFixedT(null, 'vrchat');
+export const {t, useTranslation} = createTranslations('vrchat');
