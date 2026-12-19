@@ -29,7 +29,13 @@ jobs:
         id: determine_version
         run: |
           pnpm install --frozen-lockfile
-          VERSION="$(pnpm exec release-it --release-version)"
+          pnpm exec tsx --test src/main/updater/manifest.test.ts
+          # Reserve the next beta for the one-off updater test.
+          if [ "$GITHUB_REF_NAME" = beta ] && ! git rev-parse --verify --quiet refs/tags/v2.1.46-beta.1 >/dev/null; then
+            VERSION=2.1.46-beta.1
+          else
+            VERSION="$(pnpm exec release-it --release-version)"
+          fi
           if [ -z "$VERSION" ]; then
             # Release ordinary commits too, even without a conventional bump recommendation.
             VERSION="$(pnpm exec release-it patch --release-version)"
@@ -49,9 +55,7 @@ jobs:
 
   build_win:
     needs: [version]
-    runs-on: ubuntu-24.04
-    container:
-      image: electronuserland/builder:wine
+    runs-on: windows-2025
     steps:
       - name: Checkout repo
         uses: actions/checkout@v7
@@ -60,22 +64,62 @@ jobs:
           standalone: true
       - name: Build
         run: |
-          pnpm install --frozen-lockfile --config.platform=win32
+          pnpm install --frozen-lockfile
+          pnpm exec tsx --test src/main/updater/windowsUpdate.test.ts
           pnpm run build
           pnpm exec electron-builder \
             --win nsis portable \
             --config.extraMetadata.version="$VERSION" \
             --config.nsis.artifactName="OscGoesBrrr-windows-setup-${VERSION}.exe" \
             --config.portable.artifactName="OscGoesBrrr-windows-portable-${VERSION}.exe"
+        shell: bash
         env:
-          HOME: /root
           VERSION: ${{ needs.version.outputs.version }}
       - uses: actions/upload-artifact@v7
         with:
           name: windows
+          if-no-files-found: error
           path: |
             dist/OscGoesBrrr-windows-setup-${{ needs.version.outputs.version }}.exe
             dist/OscGoesBrrr-windows-portable-${{ needs.version.outputs.version }}.exe
+
+  build_mac:
+    needs: [version]
+    strategy:
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-26
+          - arch: x64
+            runner: macos-26-intel
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          standalone: true
+      - name: Build and verify macOS installer and update
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+          pnpm exec electron-builder --mac dmg zip "--$ARCH" --config.extraMetadata.version="$VERSION"
+          OGB_TEST_VERSION="$VERSION" pnpm exec tsx --test src/main/updater/macUpdate.test.ts
+          mount=$(mktemp -d)
+          hdiutil attach "dist/OscGoesBrrr-macos-$ARCH-$VERSION.dmg" -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          test -f "$mount/.DS_Store"
+          test "$(readlink "$mount/Applications")" = /Applications
+          codesign --verify --deep --strict "$mount/OscGoesBrrr.app"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/OscGoesBrrr-macos-${{ matrix.arch }}-${{ needs.version.outputs.version }}.dmg
+            dist/OscGoesBrrr-macos-${{ matrix.arch }}-${{ needs.version.outputs.version }}.zip
 
   build_linux:
     needs: [version]
@@ -97,6 +141,7 @@ jobs:
             --config.extraMetadata.version="$VERSION" \
             --config.appImage.artifactName="OscGoesBrrr-linux-${VERSION}.AppImage" \
             --config.rpm.artifactName="OscGoesBrrr-linux-${VERSION}.rpm"
+          OGB_TEST_APPIMAGE="dist/OscGoesBrrr-linux-$VERSION.AppImage" pnpm exec tsx --test src/main/updater/linuxUpdate.test.ts
         env:
           VERSION: ${{ needs.version.outputs.version }}
       - uses: actions/upload-artifact@v7
@@ -107,10 +152,8 @@ jobs:
             dist/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.rpm
 
   release:
-    needs: [version, build_win, build_linux]
+    needs: [version, build_win, build_mac, build_linux]
     runs-on: ubuntu-latest
-    outputs:
-      assets: ${{ steps.release.outputs.assets }}
     steps:
       - name: Fail If Tag Already Exists
         env:
@@ -126,13 +169,18 @@ jobs:
         with:
           name: windows
           path: windows
+      - name: Download macOS artifacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: macos-*
+          merge-multiple: true
+          path: macos
       - name: Download Linux artifacts
         uses: actions/download-artifact@v8
         with:
           name: linux
           path: linux
       - name: Release
-        id: release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ needs.version.outputs.tagName }}
@@ -142,54 +190,48 @@ jobs:
           files: |
             windows/OscGoesBrrr-windows-setup-${{ needs.version.outputs.version }}.exe
             windows/OscGoesBrrr-windows-portable-${{ needs.version.outputs.version }}.exe
+            macos/OscGoesBrrr-macos-arm64-${{ needs.version.outputs.version }}.dmg
+            macos/OscGoesBrrr-macos-x64-${{ needs.version.outputs.version }}.dmg
+            macos/OscGoesBrrr-macos-arm64-${{ needs.version.outputs.version }}.zip
+            macos/OscGoesBrrr-macos-x64-${{ needs.version.outputs.version }}.zip
             linux/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.AppImage
             linux/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.rpm
 
   update_manifest:
     needs: [version, release]
-    if: github.ref_name == github.event.repository.default_branch
+    # Leave beta.0 available to the downgrade test build.
+    if: needs.version.outputs.version != '2.1.46-beta.1'
     runs-on: ubuntu-latest
     environment: prod
+    concurrency: ogb-update-manifest
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+        with:
+          standalone: true
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Checkout version manifest
         uses: actions/checkout@v7
         with:
           repository: OSCToys/ogb-updater-manifest
           ssh-key: ${{ secrets.VERSION_DEPLOY_KEY }}
-      - uses: actions/setup-node@v7
-        with:
-          # Can't use pnpm because we don't clone the repo for this job
-          node-version: 26
-      - name: Update Version Manifest
-        run: |
-          jq \
-            --arg v "$VERSION" \
-            --arg gu "$GENERIC_DOWNLOAD_URL" \
-            --arg ws "$WINDOWS_SETUP_URL" \
-            --arg wp "$WINDOWS_PORTABLE_URL" \
-            --arg la "$LINUX_APPIMAGE_URL" \
-            --arg lr "$LINUX_RPM_URL" \
-            '.latestVersion = $v
-             | .latestInstaller = $ws
-             | .downloadUrls = ((.downloadUrls // {}) + {
-                 generic: $gu,
-                 windowsSetup: $ws,
-                 windowsPortable: $wp,
-                 linuxAppImage: $la,
-                 linuxRpm: $lr
-               })' updates.json > updates.json.tmp
-          mv updates.json.tmp updates.json
+          path: manifest
+      - name: Update version manifest
         env:
-          VERSION: ${{ needs.version.outputs.version }}
-          GENERIC_DOWNLOAD_URL: https://github.com/${{ github.repository }}/releases/tag/${{ needs.version.outputs.tagName }}
-          WINDOWS_SETUP_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tagName }}/OscGoesBrrr-windows-setup-${{ needs.version.outputs.version }}.exe
-          WINDOWS_PORTABLE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tagName }}/OscGoesBrrr-windows-portable-${{ needs.version.outputs.version }}.exe
-          LINUX_APPIMAGE_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tagName }}/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.AppImage
-          LINUX_RPM_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.version.outputs.tagName }}/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.rpm
-      - name: Push version manifest
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tagName }}
+          CHANNEL: ${{ github.ref_name == github.event.repository.default_branch && 'stable' || 'beta' }}
         run: |
-          git diff
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
+            pnpm exec node scripts/updateManifest.js "$CHANNEL" manifest
+      - name: Push version manifest
+        working-directory: manifest
+        run: |
           git config user.name Releases
           git config user.email noreply@osc.toys
-          git diff --quiet || git commit -am "Release from $GITHUB_SHA"
+          if [ -f v2.json ]; then git add v2.json; fi
+          git add updates.json
+          git diff --cached --quiet || git commit -m "Release from $GITHUB_SHA"
           git push
