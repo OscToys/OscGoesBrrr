@@ -30,12 +30,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm exec tsx --test src/main/updater/manifest.test.ts
-          # Reserve the next beta for the one-off updater test.
-          if [ "$GITHUB_REF_NAME" = beta ] && ! git rev-parse --verify --quiet refs/tags/v2.1.46-beta.1 >/dev/null; then
-            VERSION=2.1.46-beta.1
-          else
-            VERSION="$(pnpm exec release-it --release-version)"
-          fi
+          VERSION="$(pnpm exec release-it --release-version)"
           if [ -z "$VERSION" ]; then
             # Release ordinary commits too, even without a conventional bump recommendation.
             VERSION="$(pnpm exec release-it patch --release-version)"
@@ -199,8 +194,6 @@ jobs:
 
   update_manifest:
     needs: [version, release]
-    # Leave beta.0 available to the downgrade test build.
-    if: needs.version.outputs.version != '2.1.46-beta.1'
     runs-on: ubuntu-latest
     environment: prod
     concurrency: ogb-update-manifest
