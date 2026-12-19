@@ -77,11 +77,7 @@ export default class Updater {
             if (process.platform === 'win32') {
                 update = await prepareWindowsUpdate(portable, download);
             } else if (process.platform === 'linux' && image) {
-                update = await prepareLinuxUpdate(
-                    image,
-                    download,
-                    execPath => app.relaunch({execPath}),
-                );
+                update = await prepareLinuxUpdate(image, download);
             } else {
                 update = await prepareMacUpdate(path.resolve(process.execPath, '../../..'), download);
             }

@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
 import {createReadStream} from 'node:fs';
 import {mkdtemp, readdir, readFile, rm, stat, writeFile} from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {Readable} from 'node:stream';
 import {test, type TestContext} from 'node:test';
+import {setTimeout as sleep} from 'node:timers/promises';
 import {getAppImagePath, prepareLinuxUpdate} from './linuxUpdate';
 
 async function fixture(t: TestContext) {
@@ -39,6 +41,41 @@ test('replaces the AppImage only on install and relaunches its original path', a
     assert.equal(await readFile(current, 'utf8'), 'new');
     assert.equal((await stat(current)).mode, mode);
     assert.deepEqual(await readdir(path.dirname(current)), [path.basename(current)]);
+});
+
+test('relaunches the replacement after the old process exits', {skip: process.platform !== 'linux'}, async t => {
+    const current = await fixture(t);
+    const marker = current + '.started';
+    const script = `
+        import {Readable} from 'node:stream';
+        import {prepareLinuxUpdate} from './src/main/updater/linuxUpdate.ts';
+        const image = '#!/bin/sh\\nkill -0 ' + process.pid + ' 2>/dev/null || echo started > "$1"';
+        const update = await prepareLinuxUpdate(process.env.OGB_TEST_IMAGE, {
+            size: image.length,
+            stream: () => Readable.from([image]),
+        });
+        update.install();
+        await new Promise(resolve => setTimeout(resolve, 200));
+    `;
+    const args = [
+        '--import',
+        'tsx',
+        '--input-type=module',
+        '-e',
+        script,
+        marker,
+    ];
+    const result = spawnSync(process.execPath, args, {
+        encoding: 'utf8',
+        env: {...process.env, OGB_TEST_IMAGE: current},
+        timeout: 10000,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    for (let i = 0; i < 50; i++) {
+        if (await readFile(marker, 'utf8').catch(() => '') === 'started\n') return;
+        await sleep(50);
+    }
+    assert.fail('Replacement did not start after the old process exited');
 });
 
 test('short, oversized and discarded downloads leave the installed AppImage alone', async t => {
