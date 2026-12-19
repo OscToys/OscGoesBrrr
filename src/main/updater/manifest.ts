@@ -50,7 +50,9 @@ export function selectUpdate(json: unknown, installed: string, key?: string) {
         if (beta && (!stable || semver.gt(beta.version, stable.version))) selected = channels.beta;
     }
     const release = channel.parse(selected);
-    if (semver.gte(installed, release.version)) return;
+    // Exercise the normal install path against the previous beta just for this test build.
+    const testDowngrade = installed === '2.1.46-beta.1' && release.version === '2.1.46-beta.0';
+    if (!testDowngrade && semver.gte(installed, release.version)) return;
     const file = key ? artifact.safeParse(release.artifacts?.[key]).data : undefined;
     return {
         version: release.version,

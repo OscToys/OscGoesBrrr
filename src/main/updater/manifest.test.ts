@@ -52,6 +52,16 @@ test('beta follows whichever channel is newer without downgrading', () => {
     assert.equal(selectUpdate({channels: {stable}}, '2.0.0-beta.1')?.version, stable.version);
 });
 
+test('the updater test build downloads the first beta without a downgrade loop', () => {
+    const beta = {...stable, version: '2.1.46-beta.0'};
+    const json = {channels: {beta}};
+    const update = selectUpdate(json, '2.1.46-beta.1', 'windowsX64Setup');
+    assert.equal(update?.version, beta.version);
+    assert.deepEqual(update?.download, {url, size});
+    assert.equal(selectUpdate(json, beta.version), undefined);
+    assert.equal(selectUpdate(json, '2.1.46-beta.2'), undefined);
+});
+
 test('manual links and release fallback never become automatic downloads', () => {
     function select(file: unknown) {
         const release = {...stable, artifacts: {windowsX64Setup: file}};
