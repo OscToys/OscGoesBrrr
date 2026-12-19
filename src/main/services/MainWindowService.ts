@@ -41,6 +41,7 @@ export default class MainWindowService {
             minWidth: 700,
             minHeight: 400,
             titleBarStyle: 'hidden',
+            trafficLightPosition: process.platform === 'darwin' ? {x: 16, y: 16} : undefined,
             titleBarOverlay: {
                 color: '#00000000',
                 symbolColor: '#ffffff',
@@ -53,6 +54,10 @@ export default class MainWindowService {
             title: 'OscGoesBrrr'
         });
         created.setMenuBarVisibility(false);
+        if (process.platform === 'win32' && process.argv.includes('--updated')) {
+            created.moveTop();
+            created.focus();
+        }
         const rendererUrl = process.env['ELECTRON_RENDERER_URL'];
         if (rendererUrl) {
             created.loadURL(rendererUrl);

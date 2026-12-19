@@ -82,6 +82,7 @@ async function finishQuit() {
         });
         if (choice === 1) break;
     }
+    updater.afterShutdownFlush();
     app.off('before-quit', beforeQuit);
     app.quit();
 }

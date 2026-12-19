@@ -13,6 +13,7 @@ import {prepareWindowsUpdate} from './windowsUpdate';
 export default class Updater {
     private availableUpdate?: AvailableUpdateInfo;
     private pendingInstallAction?: () => void;
+    private launchBeforeWindowClose?: () => void;
 
     constructor() {
         handleIpc('updater:install', async () => {
@@ -45,17 +46,19 @@ export default class Updater {
         const portable = getPortableExecutablePath();
         const image = getAppImagePath(process.env, process.execPath);
         let key: string | undefined;
+        const rosetta = process.platform === 'darwin' && process.arch === 'x64' &&
+            app.runningUnderARM64Translation;
         if (process.platform === 'win32' && process.arch === 'x64') {
             key = portable !== undefined ? 'windowsX64Portable' : 'windowsX64Setup';
         } else if (process.platform === 'darwin') {
-            key = macUpdateKey(process.arch);
+            key = macUpdateKey(process.arch, rosetta);
         } else if (process.platform === 'linux' && process.arch === 'x64') {
             key = image ? 'linuxX64AppImage' : 'linuxX64Rpm';
         }
 
         const installed = app.getVersion();
         const json = await updateHttp(manifestUrl(installed)).json();
-        const release = selectUpdate(json, installed, key);
+        const release = selectUpdate(json, installed, key, rosetta);
         if (!release) return;
 
         const manual: AvailableUpdateInfo = {
@@ -98,9 +101,19 @@ export default class Updater {
         if (!this.pendingInstallAction) {
             throw new Error("Update is not ready to install yet");
         }
-        // Wait for the normal shutdown flush before starting the installer.
-        app.once('will-quit', this.pendingInstallAction);
+        // Launch setup while OGB still owns the foreground window.
+        if (process.platform === 'win32') {
+            this.launchBeforeWindowClose = this.pendingInstallAction;
+        } else {
+            app.once('will-quit', this.pendingInstallAction);
+        }
         this.pendingInstallAction = undefined;
         app.quit();
+    }
+
+    afterShutdownFlush() {
+        const launch = this.launchBeforeWindowClose;
+        this.launchBeforeWindowClose = undefined;
+        launch?.();
     }
 }

@@ -7,8 +7,8 @@ import {type Download, saveDownload} from './download';
 
 const run = promisify(execFile);
 
-export function macUpdateKey(arch: string) {
-    if (arch === 'arm64') return 'macArm64Zip';
+export function macUpdateKey(arch: string, rosetta = false) {
+    if (arch === 'arm64' || rosetta) return 'macArm64Zip';
     if (arch === 'x64') return 'macX64Zip';
     return undefined;
 }

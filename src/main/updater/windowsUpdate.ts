@@ -1,5 +1,6 @@
 import child_process from 'node:child_process';
 import {rmSync} from 'node:fs';
+import path from 'node:path';
 import tmpPromise from 'tmp-promise';
 import {type Download, saveDownload} from './download';
 
@@ -37,16 +38,28 @@ function launchWindowsUpdate(
     portableExecutablePath: string | undefined,
     discard: () => void,
 ) {
+    // Launch setup directly from the foreground app. Only cleanup needs a hidden helper.
+    let setupPid: number | undefined;
+    if (!portableExecutablePath) {
+        const setup = child_process.spawn(stagedExePath, ['--updated'], {
+            cwd: path.dirname(stagedExePath),
+            detached: true,
+            stdio: 'ignore',
+        });
+        setup.once('error', discard);
+        setup.unref();
+        setupPid = setup.pid;
+        if (!setupPid) return;
+    }
+
     // Using cmd.exe by itself is error prone because the quoting behaviour is so bad
     // Using powershell directly doesn't work for some reason when detached: true
     // So... we use cmd.exe to run powershell.exe :shrug:
-    // Wait only for setup itself. Start-Process -Wait would also wait for the relaunched app.
     const script = `
         $ErrorActionPreference = 'Stop'
         try {
             if (!$env:OGB_DST) {
-                $setup = Start-Process -FilePath $env:OGB_SRC -PassThru
-                $setup.WaitForExit()
+                Wait-Process -Id $env:OGB_SETUP_PID -ErrorAction SilentlyContinue
             } else {
                 for ($i = 0; $i -lt 30; $i++) {
                     try {
@@ -58,7 +71,7 @@ function launchWindowsUpdate(
                     }
                 }
                 Start-Sleep -Seconds 1
-                Start-Process -FilePath $env:OGB_DST
+                Start-Process -FilePath $env:OGB_DST -ArgumentList '--updated'
             }
         } finally {
             Remove-Item -LiteralPath $env:OGB_SRC -Force -ErrorAction SilentlyContinue
@@ -76,6 +89,7 @@ function launchWindowsUpdate(
             env: {
                 ...process.env,
                 OGB_SRC: stagedExePath,
+                OGB_SETUP_PID: setupPid?.toString(),
                 OGB_DST: portableExecutablePath ?? '',
             },
         }

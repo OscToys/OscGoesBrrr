@@ -14,9 +14,10 @@ async function workspace(t: TestContext) {
     return dir;
 }
 
-test('selects only the matching Mac download', () => {
+test('selects the native Mac download even under Rosetta', () => {
     assert.equal(macUpdateKey('arm64'), 'macArm64Zip');
     assert.equal(macUpdateKey('x64'), 'macX64Zip');
+    assert.equal(macUpdateKey('x64', true), 'macArm64Zip');
     assert.equal(macUpdateKey('ia32'), undefined);
 });
 

@@ -42,6 +42,17 @@ test('ignores unrelated artifacts, channels and future metadata', () => {
     assert.equal(selectUpdate({channels}, '2.1.0'), undefined);
 });
 
+test('Rosetta can switch to a native download at the same version', () => {
+    const macArm64Zip = {url: 'https://example.org/arm64.zip', size};
+    const release = {...stable, artifacts: {macArm64Zip}};
+    const json = {channels: {stable: release}};
+    const key = 'macArm64Zip';
+    assert.deepEqual(selectUpdate(json, stable.version, key, true)?.download, macArm64Zip);
+    assert.equal(selectUpdate(json, stable.version, key), undefined);
+    assert.equal(selectUpdate(json, '2.1.0', key, true), undefined);
+    assert.equal(selectUpdate({channels: {stable}}, stable.version, key, true), undefined);
+});
+
 test('beta follows whichever channel is newer without downgrading', () => {
     const beta = {...stable, version: '2.1.0-beta.1'};
     const json = {channels: {stable, beta}};

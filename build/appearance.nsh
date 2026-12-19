@@ -89,5 +89,6 @@ Function styleInstaller
     done:
     ; Also reveal the default dialog if the expected controls were missing.
     System::Call 'user32::SetWindowRgn(p $HWNDPARENT, p 0, i 1)'
+    BringToFront
     System::Call 'user32::RedrawWindow(p $HWNDPARENT, p 0, p 0, i 0x185)'
 FunctionEnd

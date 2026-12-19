@@ -39,7 +39,12 @@ export function manifestUrl(installed: string) {
     return url;
 }
 
-export function selectUpdate(json: unknown, installed: string, key?: string) {
+export function selectUpdate(
+    json: unknown,
+    installed: string,
+    key?: string,
+    rosetta = false,
+) {
     const {channels} = manifest.parse(json);
     let selected = channels.stable;
     if (semver.prerelease(installed)?.[0] === 'beta') {
@@ -52,11 +57,14 @@ export function selectUpdate(json: unknown, installed: string, key?: string) {
     const release = channel.parse(selected);
     // Exercise the normal install path against the previous beta just for this test build.
     const testDowngrade = installed === '2.1.46-beta.1' && release.version === '2.1.46-beta.0';
-    if (!testDowngrade && semver.gte(installed, release.version)) return;
+    if (!testDowngrade && semver.gt(installed, release.version)) return;
     const file = key ? artifact.safeParse(release.artifacts?.[key]).data : undefined;
+    const download = file?.url && file.size ? {url: file.url, size: file.size} : undefined;
+    const switchToNative = rosetta && key === 'macArm64Zip' && download;
+    if (!switchToNative && semver.eq(installed, release.version)) return;
     return {
         version: release.version,
         link: file?.link ?? release.release,
-        download: file?.url && file.size ? {url: file.url, size: file.size} : undefined,
+        download,
     };
 }
