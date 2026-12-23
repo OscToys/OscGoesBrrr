@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=OscGoesBrrr
+Comment=Connect VRChat and system audio to Intiface devices
+Exec=ogb-native
+Icon=ogb-logo
+Categories=Utility;
+Terminal=false

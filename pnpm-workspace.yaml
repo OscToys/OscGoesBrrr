@@ -1,8 +1,0 @@
-minimumReleaseAge: 10080
-allowBuilds:
-  '@parcel/watcher': false
-  '@serialport/bindings-cpp': false
-  '@swc/core': false
-  electron-winstaller: false
-  esbuild: false
-  native-reg: false

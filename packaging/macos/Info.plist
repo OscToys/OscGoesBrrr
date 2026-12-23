@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>OscGoesBrrr</string>
+    <key>CFBundleIdentifier</key>
+    <string>toys.osc.oscgoesbrrr</string>
+    <key>CFBundleName</key>
+    <string>OscGoesBrrr</string>
+    <key>CFBundleIconFile</key>
+    <string>OscGoesBrrr.icns</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>Use desktop audio to control linked haptic outputs.</string>
+</dict>
+</plist>

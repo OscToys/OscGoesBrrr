@@ -1,0 +1,74 @@
+[package]
+name = "osc-goes-brrr"
+version = "2.1.40-dev.0"
+description = "Haptics for VRChat"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ogb-native"
+path = "src/main.rs"
+
+[features]
+preview = ["gpui-kit/test-support"]
+
+[dependencies]
+anyhow.workspace = true
+async-channel = "2"
+dirs = "6"
+flexaudio = "0.8.2"
+gpui = "0.3"
+gpui-component = "1.0"
+gpui-kit = "1.0"
+if-addrs = "0.15"
+image = { version = "0.25", default-features = false }
+mdns-sd = "0.23"
+open = "5"
+realfft = "3"
+regex = "1"
+rfd = "0.17"
+rosc = "0.11"
+semver.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = { workspace = true, features = ["preserve_order", "float_roundtrip"] }
+socket2 = "0.6"
+sys-locale = "0.3"
+tempfile.workspace = true
+tungstenite = { version = "0.30", features = ["native-tls"] }
+ureq = "3"
+url.workspace = true
+
+[dev-dependencies]
+gpui-kit = { version = "1.0", features = ["test-support"] }
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[workspace]
+resolver = "3"
+members = ["tools/release"]
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/OscToys/OscGoesBrrr"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+semver = "1"
+serde_json = "1"
+tempfile = "3"
+url = "2"
+
+[profile.dev]
+debug = 0
+incremental = true
+
+[profile.release]
+opt-level = "s"

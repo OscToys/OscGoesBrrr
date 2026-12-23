@@ -1,0 +1,5 @@
+[registry]
+global-min-publish-age = "7 days"
+
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"

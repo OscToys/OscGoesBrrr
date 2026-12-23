@@ -1,10 +1,4 @@
-node_modules
-/.pnpm-store/
-/.ttsc/
 /.idea/
 /config.txt
-/dist/
-/app/
-/out/
-/native/steamvr_overlay/build/
-/ref/
+/target/
+/*.log

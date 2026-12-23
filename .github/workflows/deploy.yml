@@ -1,230 +1,148 @@
-name: 'Deploy'
+name: Desktop
 
 on:
   push:
-    branches:
-      - main
-      - beta
+    branches: [main, beta]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Optional build version (leave blank to disable update checks)
+        type: string
+        required: false
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   version:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          fetch-tags: true
-      - uses: pnpm/action-setup@v6
-        with:
-          standalone: true
-      - name: Determine Version
-        id: determine_version
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm exec tsx --test src/main/updater/manifest.test.ts
-          VERSION="$(pnpm exec release-it --release-version)"
-          if [ -z "$VERSION" ]; then
-            # Release ordinary commits too, even without a conventional bump recommendation.
-            VERSION="$(pnpm exec release-it patch --release-version)"
-          fi
-          TAG_NAME="v${VERSION}"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "tagName=$TAG_NAME" >> "$GITHUB_OUTPUT"
-      - name: Validate Version Outputs
-        run: |
-          if [ -z "${{ steps.determine_version.outputs.version }}" ] || [ -z "${{ steps.determine_version.outputs.tagName }}" ]; then
-            echo "release-it did not produce a release version, including with an explicit patch increment."
-            exit 1
-          fi
+    runs-on: ubuntu-24.04
     outputs:
-      version: ${{ steps.determine_version.outputs.version }}
-      tagName: ${{ steps.determine_version.outputs.tagName }}
-
-  build_win:
-    needs: [version]
-    runs-on: windows-2025
-    steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          standalone: true
-      - name: Build
-        run: |
-          pnpm install --frozen-lockfile
-          pnpm exec tsx --test src/main/updater/windowsUpdate.test.ts
-          pnpm run build
-          pnpm exec electron-builder \
-            --win nsis portable \
-            --config.extraMetadata.version="$VERSION" \
-            --config.nsis.artifactName="OscGoesBrrr-windows-setup-${VERSION}.exe" \
-            --config.portable.artifactName="OscGoesBrrr-windows-portable-${VERSION}.exe"
-        shell: bash
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-      - uses: actions/upload-artifact@v7
-        with:
-          name: windows
-          if-no-files-found: error
-          path: |
-            dist/OscGoesBrrr-windows-setup-${{ needs.version.outputs.version }}.exe
-            dist/OscGoesBrrr-windows-portable-${{ needs.version.outputs.version }}.exe
-
-  build_mac:
-    needs: [version]
-    strategy:
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-26
-          - arch: x64
-            runner: macos-26-intel
-    runs-on: ${{ matrix.runner }}
+      version: ${{ steps.next.outputs.version }}
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
         with:
-          standalone: true
-      - name: Build and verify macOS installer and update
+          fetch-depth: 0
+      - name: Determine version
+        id: next
         env:
-          VERSION: ${{ needs.version.outputs.version }}
-          ARCH: ${{ matrix.arch }}
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
-          pnpm install --frozen-lockfile
-          pnpm run build
-          pnpm exec electron-builder --mac dmg zip "--$ARCH" --config.extraMetadata.version="$VERSION"
-          OGB_TEST_VERSION="$VERSION" pnpm exec tsx --test src/main/updater/macUpdate.test.ts
-          mount=$(mktemp -d)
-          hdiutil attach "dist/OscGoesBrrr-macos-$ARCH-$VERSION.dmg" -readonly -nobrowse -mountpoint "$mount"
-          trap 'hdiutil detach "$mount"' EXIT
-          test -f "$mount/.DS_Store"
-          test "$(readlink "$mount/Applications")" = /Applications
-          codesign --verify --deep --strict "$mount/OscGoesBrrr.app"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-${{ matrix.arch }}
-          if-no-files-found: error
-          path: |
-            dist/OscGoesBrrr-macos-${{ matrix.arch }}-${{ needs.version.outputs.version }}.dmg
-            dist/OscGoesBrrr-macos-${{ matrix.arch }}-${{ needs.version.outputs.version }}.zip
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            channel=stable
+            if [[ "$GITHUB_REF_NAME" == beta ]]; then channel=beta; fi
+            version=$(cargo run --locked --quiet -p ogb-release -- version "$channel")
+            if git show-ref --quiet --verify "refs/tags/v$version"; then
+              echo "Tag v$version already exists"
+              exit 1
+            fi
+          else
+            version=${INPUT_VERSION:-dev}
+          fi
+          [[ "$version" == dev || "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  build_linux:
-    needs: [version]
-    runs-on: ubuntu-latest
+  build:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2025, ubuntu-24.04, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - name: Checkout repo
-        uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-        with:
-          standalone: true
-      - name: Install rpm build tools
-        run: sudo apt-get update && sudo apt-get install -y rpm
-      - name: Build
+      - uses: actions/checkout@v7
+      - name: Linux libraries
+        if: runner.os == 'Linux'
         run: |
-          pnpm install --frozen-lockfile
-          pnpm run build
-          pnpm exec electron-builder \
-            --linux AppImage rpm \
-            --config.extraMetadata.version="$VERSION" \
-            --config.appImage.artifactName="OscGoesBrrr-linux-${VERSION}.AppImage" \
-            --config.rpm.artifactName="OscGoesBrrr-linux-${VERSION}.rpm"
-          OGB_TEST_APPIMAGE="dist/OscGoesBrrr-linux-$VERSION.AppImage" pnpm exec tsx --test src/main/updater/linuxUpdate.test.ts
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpipewire-0.3-dev libssl-dev libfontconfig-dev libxkbcommon-x11-dev libwayland-dev libxcb1-dev libxcb-xkb-dev libxcb-shape0-dev libxcb-xfixes0-dev libvulkan-dev libclang-dev libzstd-dev desktop-file-utils
+      - name: Test and build
+        shell: bash
+        run: |
+          cargo test --locked --workspace
+          if [[ "$VERSION" != dev ]]; then export OGB_RELEASE_VERSION="$VERSION"; fi
+          cargo build --locked --release
+          mkdir -p target/bundle
+      - name: Windows installer and portable executable
+        if: runner.os == 'Windows'
+        run: |
+          choco upgrade nsis.install --version=3.13.0 --allow-downgrade -y
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = if ($env:VERSION -eq 'dev') { '0.0.0-dev' } else { $env:VERSION }
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /WX "/DVERSION=$version" packaging\windows\installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item target/release/ogb-native.exe "target/bundle/OscGoesBrrr-windows-portable-$env:VERSION.exe"
+          Copy-Item target/release/OscGoesBrrr-setup.exe "target/bundle/OscGoesBrrr-windows-setup-$env:VERSION.exe"
+      - name: Linux AppImage
+        if: runner.os == 'Linux'
+        run: bash packaging/linux/package.sh
+      - name: macOS disk image and app archive
+        if: runner.os == 'macOS'
+        run: |
+          bash packaging/macos/package.sh
+          OGB_TEST_VERSION="$VERSION" cargo test --locked -p osc-goes-brrr stages_packaged_mac_update
       - uses: actions/upload-artifact@v7
         with:
-          name: linux
-          path: |
-            dist/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.AppImage
-            dist/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.rpm
+          name: desktop-${{ matrix.runner }}
+          path: target/bundle/*
+          if-no-files-found: error
 
   release:
-    needs: [version, build_win, build_mac, build_linux]
-    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - name: Fail If Tag Already Exists
-        env:
-          TAG_NAME: ${{ needs.version.outputs.tagName }}
-        run: |
-          REPO_URL="https://github.com/${GITHUB_REPOSITORY}.git"
-          if git ls-remote --tags --refs "$REPO_URL" "refs/tags/${TAG_NAME}" | grep -q .; then
-            echo "Tag ${TAG_NAME} already exists on origin."
-            exit 1
-          fi
-      - name: Download artifacts
-        uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@v8
         with:
-          name: windows
-          path: windows
-      - name: Download macOS artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: macos-*
+          pattern: desktop-*
           merge-multiple: true
-          path: macos
-      - name: Download Linux artifacts
-        uses: actions/download-artifact@v8
+          path: target/bundle
+      - uses: softprops/action-gh-release@v3
         with:
-          name: linux
-          path: linux
-      - name: Release
-        uses: softprops/action-gh-release@v3
-        with:
-          tag_name: ${{ needs.version.outputs.tagName }}
+          tag_name: v${{ needs.version.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: Release ${{ needs.version.outputs.version }}
-          prerelease: ${{ github.ref_name != github.event.repository.default_branch }}
-          files: |
-            windows/OscGoesBrrr-windows-setup-${{ needs.version.outputs.version }}.exe
-            windows/OscGoesBrrr-windows-portable-${{ needs.version.outputs.version }}.exe
-            macos/OscGoesBrrr-macos-arm64-${{ needs.version.outputs.version }}.dmg
-            macos/OscGoesBrrr-macos-x64-${{ needs.version.outputs.version }}.dmg
-            macos/OscGoesBrrr-macos-arm64-${{ needs.version.outputs.version }}.zip
-            macos/OscGoesBrrr-macos-x64-${{ needs.version.outputs.version }}.zip
-            linux/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.AppImage
-            linux/OscGoesBrrr-linux-${{ needs.version.outputs.version }}.rpm
+          prerelease: ${{ github.ref_name == 'beta' }}
+          fail_on_unmatched_files: true
+          files: target/bundle/*
 
   update_manifest:
     needs: [version, release]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: prod
     concurrency: ogb-update-manifest
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@v6
-        with:
-          standalone: true
-      - run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Checkout version manifest
         uses: actions/checkout@v7
         with:
           repository: OSCToys/ogb-updater-manifest
           ssh-key: ${{ secrets.VERSION_DEPLOY_KEY }}
           path: manifest
-      - name: Update version manifest
+      - name: Update release feeds
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.version.outputs.tagName }}
-          CHANNEL: ${{ github.ref_name == github.event.repository.default_branch && 'stable' || 'beta' }}
+          TAG: v${{ needs.version.outputs.version }}
+          CHANNEL: ${{ github.ref_name == 'beta' && 'beta' || 'stable' }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" |
-            pnpm exec node scripts/updateManifest.js "$CHANNEL" manifest
-      - name: Push version manifest
+            cargo run --locked --quiet -p ogb-release -- manifest "$CHANNEL" manifest
+      - name: Push release feeds
         working-directory: manifest
         run: |
           git config user.name Releases
           git config user.email noreply@osc.toys
-          if [ -f v2.json ]; then git add v2.json; fi
-          git add updates.json
+          git add v2.json
+          if [ -f updates.json ]; then git add updates.json; fi
           git diff --cached --quiet || git commit -m "Release from $GITHUB_SHA"
           git push
