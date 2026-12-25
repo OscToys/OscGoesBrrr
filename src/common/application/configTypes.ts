@@ -17,6 +17,7 @@ export type PluginConfig = z.infer<typeof pluginConfigSchema>;
 
 export const configSchema = z.looseObject({
     version: z.number(),
+    releaseChannel: z.literal('beta').optional(),
     outputs: z.array(outputConfigSchema),
     plugins: z.record(z.string(), pluginConfigSchema),
 });

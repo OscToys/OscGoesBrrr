@@ -1,6 +1,7 @@
 import got from 'got';
 import semver from 'semver';
 import {z} from 'zod';
+import type {Config} from '../../common/application/configTypes';
 
 const httpsUrl = z.url({protocol: /^https$/});
 const version = z.string().refine(value => semver.valid(value) !== null);
@@ -44,22 +45,16 @@ export function selectUpdate(
     installed: string,
     key?: string,
     rosetta = false,
+    preference?: Config['releaseChannel'],
 ) {
     const {channels} = manifest.parse(json);
-    let selected = channels.stable;
-    if (semver.prerelease(installed)?.[0] === 'beta') {
-        // Compare just the version numbers before parsing the winning channel.
-        const candidate = z.object({version});
-        const stable = candidate.safeParse(channels.stable).data;
-        const beta = candidate.safeParse(channels.beta).data;
-        if (beta && (!stable || semver.gt(beta.version, stable.version))) selected = channels.beta;
-    }
+    const selected = channels[preference ?? 'stable'];
+    if (selected === undefined) return;
     const release = channel.parse(selected);
-    if (semver.gt(installed, release.version)) return;
     const file = key ? artifact.safeParse(release.artifacts?.[key]).data : undefined;
     const download = file?.url && file.size ? {url: file.url, size: file.size} : undefined;
     const switchToNative = rosetta && key === 'macArm64Zip' && download;
-    if (!switchToNative && semver.eq(installed, release.version)) return;
+    if (!switchToNative && installed === release.version) return;
     return {
         version: release.version,
         link: file?.link ?? release.release,

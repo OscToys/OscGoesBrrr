@@ -3,6 +3,8 @@ import path from 'node:path';
 import {Service} from 'typedi';
 import type {AvailableUpdateInfo} from '../../common/ipcContract';
 import {handleIpc} from '../ipc';
+import ConfigService from '../services/ConfigService';
+import type {Config} from '../../common/application/configTypes';
 import {getPortableExecutablePath} from '../portableData';
 import {getAppImagePath, prepareLinuxUpdate} from './linuxUpdate';
 import {macUpdateKey, prepareMacUpdate} from './macUpdate';
@@ -15,28 +17,37 @@ export default class Updater {
     private pendingInstallAction?: () => void;
     private launchBeforeWindowClose?: () => void;
 
-    constructor() {
+    constructor(config: ConfigService) {
         handleIpc('updater:install', async () => {
             await this.installAvailableUpdate();
         });
-        void this.checkAndNotify();
+        let current: Config['releaseChannel'];
+        let check: AbortController | undefined;
+        config.on('changed', ({releaseChannel}, error) => {
+            if (error || (check && current === releaseChannel)) return;
+            current = releaseChannel;
+            check?.abort();
+            check = new AbortController();
+            void this.checkAndNotify(current, check.signal);
+        });
     }
 
     getAvailableUpdate() {
         return this.availableUpdate;
     }
 
-    async checkAndNotify() {
+    private async checkAndNotify(channel: Config['releaseChannel'], signal: AbortSignal) {
         try {
-            await this.checkAndNotifyUnsafe();
+            await this.checkAndNotifyUnsafe(channel, signal);
         } catch(e) {
+            if (signal.aborted) return;
             console.log("Update failed", e);
             this.availableUpdate = {
                 status: 'error',
             };
         }
     }
-    async checkAndNotifyUnsafe() {
+    private async checkAndNotifyUnsafe(channel: Config['releaseChannel'], signal: AbortSignal) {
         console.log("Checking for updates ...");
 
         this.availableUpdate = undefined;
@@ -57,8 +68,15 @@ export default class Updater {
         }
 
         const installed = app.getVersion();
-        const json = await updateHttp(manifestUrl(installed)).json();
-        const release = selectUpdate(json, installed, key, rosetta);
+        const json = await updateHttp(manifestUrl(installed), {signal}).json();
+        if (signal.aborted) return;
+        const release = selectUpdate(
+            json,
+            installed,
+            key,
+            rosetta,
+            channel,
+        );
         if (!release) return;
 
         const manual: AvailableUpdateInfo = {
@@ -71,7 +89,7 @@ export default class Updater {
 
         this.availableUpdate = {...manual, status: 'downloading'};
         const {url, size} = release.download;
-        const download = {size, stream: () => updateHttp.stream(url)};
+        const download = {size, stream: () => updateHttp.stream(url, {signal})};
         try {
             let update;
             if (process.platform === 'win32') {
@@ -81,13 +99,25 @@ export default class Updater {
             } else {
                 update = await prepareMacUpdate(path.resolve(process.execPath, '../../..'), download);
             }
+            if (signal.aborted) {
+                update.discard();
+                return;
+            }
             app.once('quit', update.discard);
+            const cancel = () => {
+                app.off('quit', update.discard);
+                update.discard();
+            };
+            signal.addEventListener('abort', cancel, {once: true});
             this.pendingInstallAction = () => {
+                if (signal.aborted) return;
                 update.install();
+                signal.removeEventListener('abort', cancel);
                 app.off('quit', update.discard);
             };
             this.availableUpdate = {...manual, status: 'installIpc'};
         } catch (error) {
+            if (signal.aborted) return;
             console.log('Update preparation failed', error);
             this.availableUpdate = manual;
         }

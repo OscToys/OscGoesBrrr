@@ -39,7 +39,8 @@ test('ignores unrelated artifacts, channels and future metadata', () => {
         download: {url, size},
     });
     assert.equal(selectUpdate({channels}, '2.0.0'), undefined);
-    assert.equal(selectUpdate({channels}, '2.1.0'), undefined);
+    assert.equal(selectUpdate({channels}, '2.1.0')?.version, stable.version);
+    assert.equal(selectUpdate({channels}, '2.0.0+build.2')?.version, stable.version);
 });
 
 test('Rosetta can switch to a native download at the same version', () => {
@@ -49,18 +50,43 @@ test('Rosetta can switch to a native download at the same version', () => {
     const key = 'macArm64Zip';
     assert.deepEqual(selectUpdate(json, stable.version, key, true)?.download, macArm64Zip);
     assert.equal(selectUpdate(json, stable.version, key), undefined);
-    assert.equal(selectUpdate(json, '2.1.0', key, true), undefined);
+    assert.deepEqual(selectUpdate(json, '2.1.0', key, true)?.download, macArm64Zip);
     assert.equal(selectUpdate({channels: {stable}}, stable.version, key, true), undefined);
 });
 
-test('beta follows whichever channel is newer without downgrading', () => {
+test('switching channels offers the selected version in either direction', () => {
     const beta = {...stable, version: '2.1.0-beta.1'};
     const json = {channels: {stable, beta}};
-    assert.equal(selectUpdate(json, '2.1.0-beta.0')?.version, beta.version);
-    assert.equal(selectUpdate(json, '2.1.0-beta.2'), undefined);
-    beta.version = '2.0.0-beta.1';
-    assert.equal(selectUpdate(json, '2.0.0-beta.0')?.version, stable.version);
-    assert.equal(selectUpdate({channels: {stable}}, '2.0.0-beta.1')?.version, stable.version);
+    const check = (installed: string, preference?: 'beta') => selectUpdate(
+        json,
+        installed,
+        'windowsX64Setup',
+        false,
+        preference,
+    );
+    assert.equal(check('2.0.0', 'beta')?.version, beta.version);
+    assert.equal(check('2.0.0-beta.1')?.version, stable.version);
+    assert.equal(check(beta.version)?.version, stable.version);
+    assert.deepEqual(check(beta.version)?.download, {url, size});
+});
+
+test('beta stays on its own release even when stable is newer', () => {
+    const beta = {...stable, version: '2.0.0-beta.1'};
+    const check = (installed: string, channels: unknown) => selectUpdate(
+        {channels},
+        installed,
+        undefined,
+        false,
+        'beta',
+    );
+    const channels = {stable, beta};
+    assert.equal(check(beta.version, channels), undefined);
+    assert.equal(check('2.0.0-beta.0', channels)?.version, beta.version);
+    assert.equal(check('2.0.0-beta.2', channels)?.version, beta.version);
+    assert.equal(check(stable.version, channels)?.version, beta.version);
+    assert.equal(check('1.0.0', {stable}), undefined);
+    assert.equal(check('1.0.0', {beta})?.version, beta.version);
+    assert.throws(() => check('1.0.0', {stable, beta: {version: 'invalid'}}));
 });
 
 test('manual links and release fallback never become automatic downloads', () => {
@@ -141,7 +167,13 @@ test('CI publishes both channels independently and maintains stable legacy URLs'
         size,
     });
     assert.equal(
-        selectUpdate(json, '2.1.0-beta.0', 'linuxX64AppImage')?.download?.url,
+        selectUpdate(
+            json,
+            '2.1.0-beta.0',
+            'linuxX64AppImage',
+            false,
+            'beta',
+        )?.download?.url,
         'https://cdn.example.org/2.1.0-beta.1/linux.AppImage',
     );
     publish('stable', '2.1.0');

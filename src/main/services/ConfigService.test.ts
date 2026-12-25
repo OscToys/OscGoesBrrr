@@ -24,18 +24,36 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
         appType: 'custom',
         server: {middlewareMode: true, hmr: false},
         optimizeDeps: {noDiscovery: true},
-        ssr: {noExternal: ['electron']},
+        ssr: {noExternal: ['electron', 'got']},
         oxc: {decorator: {legacy: true, emitDecoratorMetadata: true}},
         plugins: [
             {
                 name: 'test-electron-host',
                 enforce: 'pre',
-                resolveId(id) { return id === 'electron' ? '\0test-electron' : undefined; },
+                resolveId(id) {
+                    if (id === 'got') return '\0test-updates';
+                    return id === 'electron' ? '\0test-electron' : undefined;
+                },
                 load(id) {
+                    if (id === '\0test-updates') return `
+                        import {checks} from 'electron';
+                        function request(url, {signal}) {
+                            const response = Promise.withResolvers();
+                            checks.push({signal, resolve: response.resolve});
+                            return {json: () => response.promise};
+                        }
+                        export default {extend: () => request};
+                    `;
                     if (id !== '\0test-electron') return;
                     return `
                         export const handlers = new Map();
-                        export const app = {getPath: () => ${JSON.stringify(directory)}, once() {}};
+                        export const checks = [];
+                        export const app = {
+                            isPackaged: true,
+                            getPath: () => ${JSON.stringify(directory)},
+                            getVersion: () => '2.0.0',
+                            once() {},
+                        };
                         export const shell = {openPath: async filename => filename};
                         export const ipcMain = {
                             handle: (channel, handler) => handlers.set(channel, handler),
@@ -54,7 +72,7 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
     });
     const {default: ConfigServiceClass} = await server.ssrLoadModule('/src/main/services/ConfigService.ts');
     const {getDefaultConfig} = await server.ssrLoadModule('/src/common/application/configuration.ts') as typeof Configuration;
-    const {handlers} = await server.ssrLoadModule('electron');
+    const {handlers, checks} = await server.ssrLoadModule('electron');
     await t.test('history conflicts preserve both versions until the user reloads the external file', async () => {
         const {default: BackendDataService} = await server.ssrLoadModule('/src/main/services/BackendDataService.ts');
         const history = new BackendDataService();
@@ -95,6 +113,8 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
         patches: configPatches(store!.getCached(), next as Config),
     });
     store = new ConfigServiceClass(window) as ConfigService;
+    const {default: Updater} = await server.ssrLoadModule('/src/main/updater/index.ts');
+    const updater = new Updater(store);
 
     assert.deepEqual(await store.get(), getDefaultConfig());
     assert.equal(store.getLoadError(), undefined);
@@ -117,6 +137,34 @@ test('a fresh config loads, persists, accepts edits, and resets through the real
     assert.equal(saved.outputs[0].enabled, false);
     assert.equal(saved.outputs[0].links[0].enabled, false);
     const zone = getDefaultLinks()[1]!;
+    await t.test('release channel edits persist and reject invalid choices', async () => {
+        assert.equal(checks.length, 1, 'unrelated edits do not restart the update check');
+        await edit({...store!.getCached(), releaseChannel: 'beta'});
+        assert.equal(checks[0].signal.aborted, true);
+        const stable = {
+            version: '1.9.0',
+            publishedAt: '2026-12-01T12:00:00Z',
+            release: 'https://example.org/stable',
+        };
+        const beta = {...stable, version: '2.2.0-beta.1'};
+        const manifest = {channels: {stable, beta}};
+        checks[1].resolve(manifest);
+        checks[0].resolve(manifest);
+        await store!.flush();
+        assert.equal(updater.getAvailableUpdate()?.version, beta.version);
+        assert.equal(JSON.parse(await readFile(filename, 'utf8')).releaseChannel, 'beta');
+        await assert.rejects(edit({...store!.getCached(), releaseChannel: 'auto'}), /releaseChannel/);
+        await assert.rejects(edit({...store!.getCached(), releaseChannel: 'stable'}), /releaseChannel/);
+        assert.equal(store!.getCached().releaseChannel, 'beta');
+        const defaultChannel = {...store!.getCached()};
+        delete defaultChannel.releaseChannel;
+        await edit(defaultChannel);
+        assert.equal(updater.getAvailableUpdate(), undefined);
+        checks[2].resolve(manifest);
+        await store!.flush();
+        assert.equal(updater.getAvailableUpdate()?.version, stable.version);
+        assert.equal(Object.hasOwn(JSON.parse(await readFile(filename, 'utf8')), 'releaseChannel'), false);
+    });
     if (zone.kind !== 'vrchat.sps.socket') throw new Error('Expected socket link');
     await t.test('edits reply with only their own corrections and never broadcast the config', async () => {
         const before = broadcasts;

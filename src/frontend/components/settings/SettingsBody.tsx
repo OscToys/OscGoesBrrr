@@ -5,15 +5,19 @@ import {Config, type OutputConfig} from '../../../common/application/configTypes
 import {pushItem, removeAt} from "../../../common/arrayDraft";
 import {
     Button,
+    Checkbox,
     Dialog,
     DialogActions,
     DialogContent,
     DialogContentText,
     DialogTitle,
+    FormControlLabel,
     Stack,
+    Typography,
 } from "@mui/material";
 import {SettingsStatePayload} from "../../../common/application/ipcContract";
 import ConfiguredOutputRow from "./ConfiguredOutputRow";
+import MyAccordion from "../util/MyAccordion";
 import UnconfiguredOutputRow from "./UnconfiguredOutputRow";
 import {atom, type PrimitiveAtom, useAtomValue, useSetAtom} from "jotai";
 import {selectAtom, splitAtom} from "jotai/utils";
@@ -27,6 +31,46 @@ import {outputKey, type OutputIdentity} from '../../../common/application/output
 interface Props {
     configAtom: PrimitiveAtom<Config>;
     settingsStateAtom: PrimitiveAtom<SettingsStatePayload>;
+}
+
+function SystemSettings({configAtom}: Pick<Props, 'configAtom'>) {
+    const t = useTranslation();
+    const [expanded, setExpanded] = useState(false);
+    const setConfig = useSetAtom(configAtom);
+    const releaseChannel = useAtomValue(
+        useMemo(() => focusKeyAtom(configAtom, 'releaseChannel'), [configAtom]),
+    );
+
+    return (
+        <MyAccordion
+            expanded={expanded}
+            onChange={setExpanded}
+            summary={<Typography variant="h6">{t('systemSettings')}</Typography>}
+        >
+            <FormControlLabel
+                control={
+                    <Checkbox
+                        checked={releaseChannel === 'beta'}
+                        onChange={event => {
+                            const checked = event.target.checked;
+                            setConfig(previous => produce(previous, draft => {
+                                if (checked) draft.releaseChannel = 'beta';
+                                else delete draft.releaseChannel;
+                            }));
+                        }}
+                    />
+                }
+                label={
+                    <>
+                        {t('betaUpdates')}
+                        <Typography component="span" variant="body2" color="text.secondary" sx={{display: 'block'}}>
+                            {t('betaUpdatesWarning')}
+                        </Typography>
+                    </>
+                }
+            />
+        </MyAccordion>
+    );
 }
 
 function SettingsBody({
@@ -113,6 +157,7 @@ function SettingsBody({
 
     return (
         <Stack spacing={0}>
+            <SystemSettings configAtom={configAtom} />
             <PluginSettings configAtom={configAtom} />
 
             {configuredSortedOutputs.map((outputAtom) => {
