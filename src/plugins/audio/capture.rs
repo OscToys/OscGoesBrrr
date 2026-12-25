@@ -81,6 +81,24 @@ fn start_stream(
     start(false)
 }
 
+// Flexaudio supplies normalized interleaved frames. Keep the newest FFT
+// window even when the OS delivered more than one chunk between polls.
+fn append(samples: &mut [f32; N], data: &[f32], frames: usize) -> bool {
+    if frames == 0 || data.len() < frames || !data.len().is_multiple_of(frames) {
+        return false;
+    }
+    let channels = data.len() / frames;
+    let count = frames.min(N);
+    samples.rotate_left(count);
+    for (dst, frame) in samples[N - count..]
+        .iter_mut()
+        .zip(data.chunks_exact(channels).skip(frames - count))
+    {
+        *dst = frame.iter().sum::<f32>() / channels as f32;
+    }
+    true
+}
+
 fn capture(state: &Shared, mut stream: Stream) -> flexaudio::Result<()> {
     state.lock().unwrap().log("Audio capture started");
     let mut analyzer = Analyzer::new();
@@ -95,22 +113,7 @@ fn capture(state: &Shared, mut stream: Stream) -> flexaudio::Result<()> {
             }
         }
         while let Some(chunk) = stream.poll_chunk() {
-            if chunk.frames == 0 {
-                continue;
-            }
-            let channels = chunk.data.len() / chunk.frames;
-            if channels == 0 {
-                continue;
-            }
-            let count = chunk.frames.min(N);
-            samples.rotate_left(count);
-            for (dst, frame) in samples[N - count..]
-                .iter_mut()
-                .zip(chunk.data.chunks_exact(channels).skip(chunk.frames - count))
-            {
-                *dst = frame.iter().sum::<f32>() / channels as f32;
-            }
-            fresh = true;
+            fresh |= append(&mut samples, &chunk.data, chunk.frames);
         }
         // Flexaudio recovers stalls itself. A terminal failure needs a new stream.
         if let Some(error) = stream.terminal_error() {
@@ -193,6 +196,35 @@ fn windows_audio_does_not_fall_back_on_permission_denial() {
     assert!(matches!(
         result,
         Err(flexaudio::Error::PermissionDenied { .. })
+    ));
+}
+
+#[test]
+fn capture_formats_and_stereo_cancellation() {
+    use flexaudio::core::normalizer::Normalizer;
+    let mut samples = [0.; N];
+    let mut analyzer = Analyzer::new();
+    for channels in [1, 2] {
+        let mut normalizer = Normalizer::new(48_000, channels, Default::default()).unwrap();
+        let input: Vec<_> = (0..1920)
+            .flat_map(|i| {
+                let value = (i as f32 * std::f32::consts::TAU / 32.).sin() * 0.05;
+                std::iter::repeat_n(value, channels as usize)
+            })
+            .collect();
+        normalizer.push(&input, 0).unwrap();
+        for _ in 0..2 {
+            let (data, _) = normalizer.pop_chunk().unwrap();
+            assert!(append(&mut samples, &data, 960));
+        }
+        assert_eq!(analyzer.level(&samples), 88. / 255.);
+    }
+    let opposite: Vec<_> = samples.iter().flat_map(|s| [*s, -*s]).collect();
+    assert!(append(&mut samples, &opposite, N));
+    assert_eq!(analyzer.level(&samples), 0.);
+    assert!(matches!(
+        Normalizer::new(48_000, 6, Default::default()),
+        Err(flexaudio::Error::UnsupportedFormat(_))
     ));
 }
 

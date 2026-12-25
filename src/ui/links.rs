@@ -10,18 +10,24 @@ impl Desktop {
         is_linear: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Div {
+    ) -> gpui::Stateful<Div> {
         let o = c.pointer(path).unwrap();
+        let configured = list(&o["links"]);
         let mut links = Vec::new();
-        for (j, l) in list(&o["links"]).iter().enumerate() {
+        for (j, l) in configured.iter().enumerate() {
             let key = format!("{path}/links/{j}");
             let kind = LinkKind::from_link(l);
-            let label = kind.map_or_else(|| text(&l["kind"]), |k| k.label);
-            let detail = kind.and_then(|k| k.input.summary(self, l));
+            let (label, detail) = match kind {
+                Some(kind) => (self.t(kind.label), kind.input.summary(self, l)),
+                None => (
+                    format!("{}:{}", text(&l["plugin"]), text(&l["kind"])),
+                    Some(small(self.t("pluginUnavailable"))),
+                ),
+            };
             let editor = self.panel(&key, true, window, cx);
             let height = if detail.is_none() { 48. } else { 54.5 };
             let head = editor
-                .header(height, self.t(label), detail, None)
+                .header(height, label, detail, None)
                 .child(level(&key, levels.get(j).copied(), window, cx))
                 .child(self.toggle(
                     c,
@@ -46,14 +52,17 @@ impl Desktop {
             }));
         }
         let add = format!("{path}/links");
-        let trigger = menu_trigger(&add, cx).w_full().h(px(48.)).child(
-            box_row()
-                .w_full()
-                .gap(px(10.))
-                .pl(px(6.))
-                .child(icon("add", 20.))
-                .child(self.t("linkTo")),
-        );
+        let trigger = menu_trigger(&add, self.config.generation, self.t("linkTo"), cx)
+            .w_full()
+            .h(px(48.))
+            .child(
+                box_row()
+                    .w_full()
+                    .gap(px(10.))
+                    .pl(px(6.))
+                    .child(icon("add", 20.))
+                    .child(self.t("linkTo")),
+            );
         let choices = LinkKind::all()
             .map(|k| (self.t(k.label), k.create()))
             .collect();
@@ -63,7 +72,16 @@ impl Desktop {
                 .child(self.add_menu(add, trigger, choices, cx))
                 .into(),
         );
+        let count = configured.len();
+        let label = if count == 1 && self.locale["linkCount_one"].is_string() {
+            self.t("linkCount_one")
+        } else {
+            self.t("linkCount_other")
+        };
         accordion_group(links, true)
+            .id(SharedString::from(format!("links-{path}")))
+            .role(gpui::Role::Group)
+            .aria_label(label.replace("{{count}}", &count.to_string()))
     }
 
     fn modifiers(
@@ -115,14 +133,19 @@ impl Desktop {
             }
         }
         if !choices.is_empty() {
-            let trigger = menu_trigger(&modifiers, cx)
-                .h(px(theme::BUTTON_HEIGHT - 2.))
-                .child(
-                    box_row()
-                        .text_color(rgb(theme::PRIMARY))
-                        .child(self.t("addModifier").to_uppercase())
-                        .child(icon("dropdown", 18.)),
-                );
+            let trigger = menu_trigger(
+                &modifiers,
+                self.config.generation,
+                self.t("addModifier"),
+                cx,
+            )
+            .h(px(theme::BUTTON_HEIGHT - 2.))
+            .child(
+                box_row()
+                    .text_color(rgb(theme::PRIMARY))
+                    .child(self.t("addModifier").to_uppercase())
+                    .child(icon("dropdown", 18.)),
+            );
             cards = cards.child(
                 row().child(
                     outlined_frame(&modifiers, theme::NESTED, window, cx)

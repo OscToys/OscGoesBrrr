@@ -24,7 +24,7 @@ pub fn start(shared: &Shared) -> Workers {
         plugin.register(&mut services);
     }
     if option_env!("OGB_RELEASE_VERSION").is_some() {
-        services.background.push(crate::update::run);
+        services.background.extend(crate::update::workers());
     }
     let spawn = |run: fn(Shared)| {
         let state = shared.clone();
@@ -67,9 +67,13 @@ pub struct Workers {
 impl Workers {
     pub fn shutdown(mut self, shared: &Shared) {
         let mut active = Vec::new();
-        {
+        let unclaimed = {
             let mut state = shared.lock().unwrap();
             state.quit = true;
+            state.update_watch.cancel();
+            for plugin in plugins::ALL {
+                plugin.cancel_io(&mut state);
+            }
             for worker in self.outputs {
                 if worker.plugin.connected(&state) {
                     active.push(worker.handle);
@@ -77,10 +81,14 @@ impl Workers {
                     self.background.push(worker.handle);
                 }
             }
-        }
+            state.update.take()
+        };
         for worker in self.background.iter().chain(&active) {
             worker.thread().unpark();
         }
+        // Cleaning an entire staged bundle can take time. Let device workers
+        // acquire the runtime lock and stop concurrently.
+        drop(unclaimed);
         // Active sessions must finish sending stop commands. A connection
         // attempt still resolving a hostname has no device to stop.
         for worker in active {
@@ -101,6 +109,28 @@ impl Workers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_cleans_unclaimed_updates_without_running_them() {
+        use crate::update::{Installation, Update};
+        let shared = Shared::default();
+        let stage = tempfile::tempdir().unwrap();
+        let path = stage.path().to_owned();
+        shared.lock().unwrap().update = Some(Update::ready(
+            "2.0.0".into(),
+            Installation::BeforeQuit(Box::new(move || {
+                drop(stage);
+                panic!("unconfirmed update was launched");
+            })),
+        ));
+        Workers {
+            outputs: vec![],
+            background: vec![],
+        }
+        .shutdown(&shared);
+        assert!(!path.exists());
+        assert!(shared.lock().unwrap().install_after_exit.is_none());
+    }
 
     #[test]
     fn shutdown_wakes_idle_workers_and_bounds_pending_io() {

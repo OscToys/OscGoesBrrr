@@ -87,7 +87,7 @@ impl Avatar {
     pub fn haptics_disabled(&self) -> bool {
         self.params
             .get("OGB/HapticsDisabled")
-            .is_some_and(|v| v == true || v == 1)
+            .is_some_and(|v| v == true || v.as_f64() == Some(1.))
     }
 
     pub fn set(&mut self, name: &str, value: V) {
@@ -145,19 +145,18 @@ impl Avatar {
             });
         let z = &mut self.zones[index];
         z.values.insert(key.to_string(), value);
-        for (i, p) in ["Self", "Others"].iter().enumerate() {
-            if key == format!("Pen{p}NewRoot") || key == format!("Pen{p}NewTip") {
-                let (r, t) = z.root_tip(p);
-                z.lengths[i].observe(r, t);
-            }
-            if advanced
-                && family == SOCKET
-                && (key == "DepthRadius" || key.starts_with(&format!("Depth{p}")))
-            {
-                z.lengths[i].legacy = z.length(i, p);
-            }
+        z.observe(Some(key));
+    }
+
+    // Parameters survive a pause. Inferred lengths belong to a continuous
+    // stream of observations and start from one sample of the current values.
+    pub(super) fn start_tracking(&mut self) {
+        for zone in &mut self.zones {
+            zone.lengths = Default::default();
+            zone.observe(None);
         }
     }
+
     pub fn ids(&self) -> Vec<(&str, &str)> {
         self.active().map(|z| (z.family, z.id.as_str())).collect()
     }
@@ -198,6 +197,26 @@ impl OscSession {
     }
 }
 impl Zone {
+    fn observe(&mut self, changed: Option<&str>) {
+        if self.family != SOCKET || self.tps {
+            return;
+        }
+        for (i, p) in ["Self", "Others"].into_iter().enumerate() {
+            if self.advanced {
+                if changed
+                    .is_none_or(|key| key == "DepthRadius" || key.starts_with(&format!("Depth{p}")))
+                {
+                    self.lengths[i].legacy = self.length(i, p);
+                }
+            } else if changed
+                .is_none_or(|key| key == format!("Pen{p}NewRoot") || key == format!("Pen{p}NewTip"))
+            {
+                let (root, tip) = self.root_tip(p);
+                self.lengths[i].observe(root, tip);
+            }
+        }
+    }
+
     fn num(&self, key: &str) -> f64 {
         self.values.get(key).and_then(V::as_f64).unwrap_or_default()
     }

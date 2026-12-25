@@ -10,7 +10,7 @@ pub(crate) enum Removal {
 
 // Array positions in a JSON pointer can shift after deletion. Keep the
 // expansion state of surviving rows, including their nested accordions.
-fn index_under<'a>(path: &'a str, parent: &str) -> Option<(usize, &'a str)> {
+pub(super) fn index_under<'a>(path: &'a str, parent: &str) -> Option<(usize, &'a str)> {
     let item = path.strip_prefix(parent)?.strip_prefix('/')?;
     let end = item.find('/').unwrap_or(item.len());
     Some((item[..end].parse().ok()?, &item[end..]))
@@ -39,13 +39,24 @@ impl Desktop {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let app = cx.weak_entity();
+        // Array indices only identify a row within this immutable document.
+        // A queued click can outlive the popover that produced it.
+        let shown = self.config.data.clone();
         trigger.dropdown_menu(move |mut popup, _, _| {
             for (label, item) in &choices {
                 let app = app.clone();
+                let shown = shown.clone();
                 let parent = path.clone();
                 let value = item.clone();
                 popup = popup.item(PopupMenuItem::new(label.clone()).on_click(move |_, _, cx| {
-                    let _ = app.update(cx, |app, cx| app.push(&parent, value.clone(), cx));
+                    let _ = app.update(cx, |app, cx| {
+                        if Arc::ptr_eq(&shown, &app.config.data) && app.config.ready() {
+                            app.push(&parent, value.clone(), cx);
+                        } else {
+                            app.error = app.t("settingsChanged");
+                            cx.notify();
+                        }
+                    });
                 }));
             }
             popup
@@ -64,7 +75,7 @@ impl Desktop {
         let i = n.parse::<usize>().unwrap();
         let selector = format!("remove{path}");
         let key = match kind {
-            Removal::Device => "remove",
+            Removal::Device => "unlink",
             Removal::Item(key) => key,
         };
         let label = self.t(key).replace("{{n}}", &(i + 1).to_string());

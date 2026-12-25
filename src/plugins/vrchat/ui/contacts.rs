@@ -79,24 +79,30 @@ impl Desktop {
         let mut groups = stack().gap(px(8.));
         for &feature in features {
             let input = &l[feature];
+            let label = self.t(if k == TOUCH { "handsAndPlugs" } else { feature });
             let others_only = matches!((k, feature), (PLUG, "plugs") | (SOCKET, "sockets"));
             let target = format!("{path}/{feature}/mode");
             let modes = if linear {
                 let on = input["mode"] != "off";
-                box_row().gap_0().child(
-                    switch(target.clone(), on, String::new(), false, window, cx)
-                        .aria_label(self.t(feature))
-                        .on_click(cx.listener(move |app, _, _, cx| {
-                            app.set_mode(&target, if on { "off" } else { "proximity" }, cx);
-                        })),
-                )
+                box_row()
+                    .gap_0()
+                    .child(
+                        switch(target.clone(), on, label.clone(), false, window, cx).on_click(
+                            cx.listener(move |app, _, _, cx| {
+                                app.set_mode(&target, if on { "off" } else { "proximity" }, cx);
+                            }),
+                        ),
+                    )
+                    .into_any_element()
             } else {
                 let choices = ["off", "movement", "proximity"]
                     .map(|mode| (mode, self.t(mode), input["mode"] == mode));
-                choice_group(&target, &choices, window, cx, {
-                    let target = target.clone();
-                    move |app, mode, cx| app.set_mode(&target, mode, cx)
-                })
+                let path = target.clone();
+                let select = move |app: &mut Self, mode: &str, cx: &mut Context<Self>| {
+                    app.set_mode(&path, mode, cx)
+                };
+                choice_group(&target, label.clone(), &choices, window, cx, select)
+                    .into_any_element()
             };
             let target = format!("{path}/{feature}");
             let choices = if others_only {
@@ -106,24 +112,24 @@ impl Desktop {
                     .map(|key| (key, self.t(key), input[key] == true))
                     .to_vec()
             };
-            let parties = choice_group(&target, &choices, window, cx, {
-                let target = target.clone();
-                move |app, party, cx| {
-                    app.change(
-                        |v| {
-                            if let Some(dst) = v.pointer_mut(&target) {
-                                toggle_party(dst, party);
-                            }
-                        },
-                        cx,
-                    );
-                }
-            });
+            let players = format!("{label}: {}", self.t("players"));
+            let path = target.clone();
+            let toggle = move |app: &mut Self, party: &str, cx: &mut Context<Self>| {
+                app.change(
+                    |v| {
+                        if let Some(dst) = v.pointer_mut(&path) {
+                            toggle_party(dst, party);
+                        }
+                    },
+                    cx,
+                );
+            };
+            let parties = choice_group(&target, players, &choices, window, cx, toggle);
             groups = groups.child(
                 stack()
                     .gap(px(4.))
                     .line_height(px(20.))
-                    .child(self.t(if k == TOUCH { "handsAndPlugs" } else { feature }))
+                    .child(label)
                     .child(row().child(modes).child(parties)),
             );
         }
@@ -175,8 +181,14 @@ impl Desktop {
             let base = format!("{path}/filter/{group}");
             for (n, _) in list(&l["filter"][group]).iter().enumerate() {
                 let key = format!("{base}/{n}");
-                let (draft, input) =
-                    self.bound_input(c, (FieldRole::Identifier, &key), item_id, window, cx);
+                let label = format!("{} {} {}", self.t(group), item_id, n + 1);
+                let (draft, input) = self.bound_input(
+                    c,
+                    (FieldRole::Identifier, &key),
+                    (&label, item_id),
+                    window,
+                    cx,
+                );
                 // Keep the thin outline while the suggestion list is open.
                 let focus = !suggested && self.field_focused(&key);
                 let outline = FieldOutline::new(&key, focus, window, cx);
@@ -208,9 +220,10 @@ impl Desktop {
                     cx,
                 ));
             }
-            let button = outlined(&base, theme::NESTED, window, cx)
+            let label = self.t(group);
+            let button = outlined(&base, label.clone(), theme::NESTED, window, cx)
                 .child(filter_sign(group))
-                .child(self.t(group).to_uppercase())
+                .child(label.to_uppercase())
                 .on_click(cx.listener(move |app, _, _, cx| app.push(&base, json!(""), cx)));
             adds = adds.child(button);
         }

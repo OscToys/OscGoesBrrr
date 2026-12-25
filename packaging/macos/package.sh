@@ -21,6 +21,5 @@ iconutil -c icns "$icons" -o "$app/Contents/Resources/OscGoesBrrr.icns"
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 ditto -c -k --keepParent "$app" "$name.zip"
-ln -sfn /Applications target/dmg/Applications
-hdiutil create -ov -volname OscGoesBrrr -srcfolder target/dmg -format UDZO "$name.dmg"
+python3 packaging/macos/disk_image.py "$app" "$name.dmg"
 hdiutil verify "$name.dmg"

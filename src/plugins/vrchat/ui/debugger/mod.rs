@@ -48,10 +48,11 @@ impl Desktop {
     }
 
     pub(crate) fn render_debugger(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let label = self.t("searchParameters");
         let (search, input) = self.text_input(
             "search",
             self.debugger.search.clone(),
-            &self.t("searchParameters"),
+            (&label, &label),
             TextBinding::Live(Self::update_search),
             window,
             cx,

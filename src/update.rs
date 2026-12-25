@@ -35,11 +35,20 @@ pub enum Status {
 }
 pub struct Update {
     pub status: Status,
-    pending: Option<Pending>,
+    pending: Option<Installation>,
 }
 
 // Dropping an unconfirmed update also drops its temporary file or staging directory.
-type Pending = Box<dyn FnOnce() -> Result<()> + Send>;
+pub type Installer = Box<dyn FnOnce() -> Result<()> + Send>;
+
+pub enum Installation {
+    // AppKit may exit without returning from the event loop. Its helper
+    // waits for this process to die before replacing the bundle.
+    #[cfg(any(target_os = "macos", test))]
+    BeforeQuit(Installer),
+    #[cfg(any(not(target_os = "macos"), test))]
+    AfterExit(Installer),
+}
 
 enum Destination {
     #[cfg(windows)]
@@ -60,12 +69,42 @@ fn windows_update(portable: bool) -> (&'static str, Option<Destination>) {
 }
 
 impl Update {
-    pub fn install(self) -> Result<()> {
-        if let Some(install) = self.pending {
-            install()?;
+    pub fn ready(version: String, install: Installation) -> Self {
+        Self {
+            status: Status::Ready(version),
+            pending: Some(install),
         }
-        Ok(())
     }
+
+    fn failed() -> Self {
+        Self {
+            status: Status::Failed,
+            pending: None,
+        }
+    }
+}
+
+// Claim the displayed offer only after both documents have been saved.
+// Switching channels while the save is pending can invalidate it.
+pub fn prepare_install(shared: &Shared, expected: &Status) -> Result<bool> {
+    let mut state = shared.lock().unwrap();
+    let Some(update) = state.update.as_mut().filter(|u| &u.status == expected) else {
+        return Ok(false);
+    };
+    match update.pending.take() {
+        None => return Ok(false),
+        #[cfg(any(not(target_os = "macos"), test))]
+        Some(Installation::AfterExit(install)) => state.install_after_exit = Some(install),
+        #[cfg(any(target_os = "macos", test))]
+        Some(Installation::BeforeQuit(install)) => {
+            drop(state);
+            if let Err(error) = install() {
+                shared.lock().unwrap().update = Some(Update::failed());
+                return Err(error);
+            }
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(windows)]
@@ -121,7 +160,7 @@ struct Artifact {
 }
 
 enum Target {
-    Download(Artifact),
+    Download(Artifact, Option<String>),
     Manual(String),
 }
 
@@ -146,17 +185,17 @@ impl Manifest {
         if next == *version && !(rosetta && key == "macArm64Zip") {
             return None;
         }
+        let page = release.release.filter(|url| https(url));
         if let Some(file) = release.artifacts.get(key)
             && let Ok(artifact) = decode::<Artifact>(file)
             && https(&artifact.url)
         {
-            return Some((next, Target::Download(artifact)));
+            return Some((next, Target::Download(artifact, page)));
         }
         if next == *version {
             return None;
         }
-        let page = release.release?;
-        https(&page).then_some((next, Target::Manual(page)))
+        Some((next, Target::Manual(page?)))
     }
 }
 
@@ -165,17 +204,27 @@ impl Manifest {
 pub struct Watch {
     channel: Option<ReleaseChannel>,
     revision: u64,
-    worker: Option<thread::Thread>,
+    pending: Option<ReleaseChannel>,
+    workers: Vec<thread::Thread>,
+    active: Option<ureq::Agent>,
 }
 
 impl Watch {
+    pub fn cancel(&mut self) {
+        if let Some(agent) = self.active.take() {
+            agent.shutdown();
+        }
+    }
+
     pub fn set_channel(&mut self, channel: Option<ReleaseChannel>) -> bool {
         if self.channel == channel {
             return false;
         }
         self.channel = channel;
+        self.pending = channel;
         self.revision += 1;
-        if let Some(worker) = &self.worker {
+        self.cancel();
+        for worker in &self.workers {
             worker.unpark();
         }
         true
@@ -188,6 +237,15 @@ struct Check<'a> {
 }
 
 impl Check<'_> {
+    fn register(&self, agent: &ureq::Agent) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if state.quit || state.update_watch.revision != self.revision {
+            return false;
+        }
+        state.update_watch.active = Some(agent.clone());
+        true
+    }
+
     fn current(&self) -> bool {
         let state = self.state.lock().unwrap();
         !state.quit && state.update_watch.revision == self.revision
@@ -209,11 +267,18 @@ fn download(
     uri: &str,
     size: u64,
     target: Destination,
-) -> Result<Pending> {
+) -> Result<Installation> {
     ensure!(
         (1..=512 * 1024 * 1024).contains(&size),
         "Invalid update size"
     );
+    let mut body = agent
+        .get(uri)
+        .call()?
+        .into_body()
+        .into_reader()
+        .take(size + 1);
+    ensure!(request.current(), "Update cancelled");
     #[cfg(target_os = "linux")]
     let Destination::AppImage(image) = target;
     #[cfg(target_os = "linux")]
@@ -225,12 +290,6 @@ fn download(
         .tempfile()?;
     #[cfg(target_os = "macos")]
     let mut file = NamedTempFile::new()?;
-    let mut body = agent
-        .get(uri)
-        .call()?
-        .into_body()
-        .into_reader()
-        .take(size + 1);
     let mut buffer = [0; 64 * 1024];
     let mut received = 0;
     loop {
@@ -239,32 +298,36 @@ fn download(
         if n == 0 {
             break;
         }
+        ensure!(request.current(), "Update cancelled");
         received += n as u64;
         file.write_all(&buffer[..n])?;
     }
     ensure!(received == size, "Incomplete update");
+    ensure!(request.current(), "Update cancelled");
     file.flush()?;
     #[cfg(target_os = "linux")]
     {
         crate::appimage::validate(file.as_file())?;
-        Ok(Box::new(move || {
+        Ok(Installation::AfterExit(Box::new(move || {
             crate::appimage::replace(&image, file)?;
             Command::new(image)
                 .args(std::env::args_os().skip(1))
                 .spawn()?;
             Ok(())
-        }))
+        })))
     }
     #[cfg(windows)]
     {
         let Destination::Setup = target;
-        Ok(Box::new(move || launch_setup(file)))
+        Ok(Installation::AfterExit(Box::new(move || {
+            launch_setup(file)
+        })))
     }
     #[cfg(target_os = "macos")]
     {
         let Destination::Mac(current) = target;
         let staged = mac::prepare(current, file.path())?;
-        Ok(Box::new(move || staged.install()))
+        Ok(Installation::BeforeQuit(Box::new(move || staged.install())))
     }
 }
 
@@ -272,9 +335,17 @@ fn check(request: &Check, channel: ReleaseChannel) -> Result<()> {
     let version = Version::parse(VERSION)?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(true)
+        // Agent shutdown interrupts existing sockets. DNS and TCP setup
+        // happen before there is a socket available to interrupt.
+        .timeout_resolve(Some(Duration::from_secs(4)))
+        .timeout_connect(Some(Duration::from_secs(4)))
+        .timeout_per_read(Some(Duration::from_secs(8)))
         .timeout_global(Some(Duration::from_secs(120)))
         .build()
         .into();
+    if !request.register(&agent) {
+        return Ok(());
+    }
     let bytes = agent
         .get(format!(
             "https://updates.osc.toys/v2.json?version={version}"
@@ -313,8 +384,8 @@ fn check(request: &Check, channel: ReleaseChannel) -> Result<()> {
     let Some((next, target)) = manifest.select(&version, key, channel, rosetta) else {
         return Ok(());
     };
-    let artifact = match target {
-        Target::Download(file) => file,
+    let (artifact, page) = match target {
+        Target::Download(file, page) => (file, page),
         Target::Manual(page) => {
             request.publish(Update {
                 status: Status::Manual(next.to_string(), page),
@@ -325,62 +396,196 @@ fn check(request: &Check, channel: ReleaseChannel) -> Result<()> {
     };
     let uri = &artifact.url;
     let size = artifact.size.get();
-    let mut update = Update {
-        status: Status::Manual(next.to_string(), uri.to_string()),
-        pending: None,
-    };
-    if let Some(target) = destination {
+    let update = if let Some(target) = destination {
         if !request.publish(Update {
             status: Status::Downloading(next.to_string()),
             pending: None,
         }) {
             return Ok(());
         }
-        match download(request, &agent, uri, size, target) {
-            Ok(pending) => {
-                update.status = Status::Ready(next.to_string());
-                update.pending = Some(pending);
-            }
-            Err(e) if request.current() => request
-                .state
-                .lock()
-                .unwrap()
-                .log(format!("Update download: {e}")),
-            Err(_) => return Ok(()),
+        let result = download(request, &agent, uri, size, target);
+        if !request.current() {
+            return Ok(());
         }
-    }
+        finish_download(request, next, page, result)
+    } else {
+        // A deliberately manual update (including Windows portable) should
+        // offer the actual file. Only failed automatic downloads need a fallback.
+        Update {
+            status: Status::Manual(next.to_string(), artifact.url),
+            pending: None,
+        }
+    };
     request.publish(update);
     Ok(())
 }
 
-pub fn run(state: Shared) {
-    state.lock().unwrap().update_watch.worker = Some(thread::current());
-    let mut last = None;
+fn finish_download(
+    request: &Check,
+    version: Version,
+    page: Option<String>,
+    result: Result<Installation>,
+) -> Update {
+    match result {
+        Ok(pending) => Update::ready(version.to_string(), pending),
+        Err(e) => {
+            request
+                .state
+                .lock()
+                .unwrap()
+                .log(format!("Update download: {e}"));
+            Update {
+                status: page.map_or(Status::Failed, |url| {
+                    Status::Manual(version.to_string(), url)
+                }),
+                pending: None,
+            }
+        }
+    }
+}
+
+// Socket shutdown on Windows can leave a synchronous read pending. A second
+// worker can service any number of switches while that read unwinds. The
+// single pending slot coalesces rapid changes instead of queuing old checks.
+pub fn workers() -> [fn(Shared); 2] {
+    [|state| watch(state, check); 2]
+}
+
+fn watch(state: Shared, check: impl Fn(&Check, ReleaseChannel) -> Result<()>) {
+    state
+        .lock()
+        .unwrap()
+        .update_watch
+        .workers
+        .push(thread::current());
     loop {
         let (revision, channel) = {
-            let s = state.lock().unwrap();
+            let mut s = state.lock().unwrap();
             if s.quit {
                 return;
             }
-            (s.update_watch.revision, s.update_watch.channel)
+            (s.update_watch.revision, s.update_watch.pending.take())
         };
-        if last == Some(revision) {
+        let Some(selected) = channel else {
             thread::park();
             continue;
-        }
-        last = Some(revision);
-        let Some(channel) = channel else { continue };
+        };
         let request = Check {
             state: &state,
             revision,
         };
-        if let Err(e) = check(&request, channel)
-            && request.publish(Update {
-                status: Status::Failed,
-                pending: None,
-            })
+        if let Err(e) = check(&request, selected)
+            && request.publish(Update::failed())
         {
             state.lock().unwrap().log(format!("Update check: {e}"));
+        }
+        let mut s = state.lock().unwrap();
+        if s.update_watch.revision == revision {
+            s.update_watch.active = None;
+        }
+    }
+}
+
+#[test]
+fn switching_channels_bypasses_stalled_headers_and_body() {
+    use std::{net::TcpListener, sync::mpsc};
+    for body in [false, true] {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        let state = Shared::default();
+        state
+            .lock()
+            .unwrap()
+            .update_watch
+            .set_channel(Some(ReleaseChannel::Stable));
+        let (tx, rx) = mpsc::channel();
+        let clients = [(); 2].map(|_| {
+            let shared = state.clone();
+            let url = url.clone();
+            let tx = tx.clone();
+            thread::spawn(move || {
+                watch(shared, |request, selected| {
+                    if request.revision == 1 {
+                        let agent: ureq::Agent = ureq::Agent::config_builder()
+                            .proxy(None)
+                            .timeout_global(Some(Duration::from_secs(10)))
+                            .build()
+                            .into();
+                        assert!(request.register(&agent));
+                        let _ = agent.get(&url).call()?.body_mut().read_to_vec()?;
+                    }
+                    if request.current() {
+                        tx.send(selected).unwrap();
+                    }
+                    Ok(())
+                })
+            })
+        });
+        server.set_nonblocking(true).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        let mut peer = loop {
+            if let Ok((socket, _)) = server.accept() {
+                break socket;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            thread::sleep(Duration::from_millis(5));
+        };
+        peer.set_nonblocking(false).unwrap();
+        peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+        let mut buf = [0; 1024];
+        assert!(peer.read(&mut buf).unwrap() > 0);
+        if body {
+            peer.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\nx")
+                .unwrap();
+        }
+        assert!(rx.recv_timeout(Duration::from_millis(60)).is_err());
+        for channel in [ReleaseChannel::Beta, ReleaseChannel::Stable] {
+            state
+                .lock()
+                .unwrap()
+                .update_watch
+                .set_channel(Some(channel));
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), channel);
+        }
+        state.lock().unwrap().quit = true;
+        drop(peer);
+        for client in clients {
+            client.thread().unpark();
+            client.join().unwrap();
+        }
+        assert!(state.lock().unwrap().update.is_none());
+    }
+}
+
+#[test]
+fn failed_automatic_download_offers_only_the_selected_https_release_page() {
+    let state = Shared::default();
+    let request = Check {
+        state: &state,
+        revision: 0,
+    };
+    for page in [
+        "https://example.com/release",
+        "http://example.com/release",
+        "",
+    ] {
+        let manifest: Manifest = decode(&serde_json::json!({"channels": {"beta": {
+            "version": "1.1.0-beta.2",
+            "release": page,
+            "artifacts": {"file": {"url":"https://example.com/broken", "size":10}}
+        }}}))
+        .unwrap();
+        let Some((version, Target::Download(_, fallback))) =
+            manifest.select(&Version::new(2, 0, 0), "file", ReleaseChannel::Beta, false)
+        else {
+            panic!("expected a download");
+        };
+        let failed = finish_download(&request, version, fallback, Err(anyhow::anyhow!("offline")));
+        assert!(failed.pending.is_none());
+        if page.starts_with("https://") {
+            assert!(matches!(failed.status, Status::Manual(_, url) if url == page));
+        } else {
+            assert!(matches!(failed.status, Status::Failed));
         }
     }
 }
@@ -419,7 +624,7 @@ fn installed_windows_builds_use_setup_for_upgrades_and_downgrades() {
     ] {
         assert!(matches!(
             manifest.select(&current, key, channel, false),
-            Some((_, Target::Download(file))) if file.url == expected
+            Some((_, Target::Download(file, _))) if file.url == expected
         ));
     }
     let (key, destination) = windows_update(true);
@@ -427,7 +632,7 @@ fn installed_windows_builds_use_setup_for_upgrades_and_downgrades() {
     assert_eq!(key, "windowsX64Portable");
     assert!(matches!(
         manifest.select(&current, key, ReleaseChannel::Beta, false),
-        Some((_, Target::Download(file))) if file.url == "https://example.com/portable.exe"
+        Some((_, Target::Download(file, _))) if file.url == "https://example.com/portable.exe"
     ));
 }
 
@@ -462,7 +667,7 @@ fn rosetta_offers_same_version_only_with_a_native_archive() {
     assert!(select("macX64Zip", true).is_none());
     assert!(matches!(
         select("macArm64Zip", true),
-        Some((_, Target::Download(file))) if file.url == "https://example.com/arm.zip"
+        Some((_, Target::Download(file, _))) if file.url == "https://example.com/arm.zip"
     ));
     let mut missing = manifest;
     missing.channels.get_mut("stable").unwrap()["artifacts"] = json!({});
@@ -498,7 +703,7 @@ fn follows_only_the_selected_version_in_both_directions() {
     assert!(manifest.select(&beta, key, Beta, false).is_none());
     assert!(matches!(
         manifest.select(&stable, key, Beta, false),
-        Some((v, Target::Download(_))) if v == beta
+        Some((v, Target::Download(..))) if v == beta
     ));
     for installed in [beta, Version::parse("3.1.0-beta.1").unwrap()] {
         assert!(matches!(
@@ -523,7 +728,7 @@ fn switching_channels_discards_staged_files_and_ignores_stale_results() {
     let mut config = crate::config::defaults();
     config["releaseChannel"] = json!("beta");
     let beta = std::sync::Arc::new(Settings::new(&config));
-    state.lock().unwrap().set_config(stable.clone(), false);
+    state.lock().unwrap().set_config(Some(stable.clone()));
     let check = Check {
         state: &state,
         revision: state.lock().unwrap().update_watch.revision,
@@ -532,17 +737,17 @@ fn switching_channels_discards_staged_files_and_ignores_stale_results() {
     let path = file.path().to_owned();
     assert!(check.publish(Update {
         status: Status::Ready("2.0.0".into()),
-        pending: Some(Box::new(move || {
+        pending: Some(Installation::AfterExit(Box::new(move || {
             drop(file);
             Ok(())
-        })),
+        }))),
     }));
-    state.lock().unwrap().set_config(stable.clone(), false);
+    state.lock().unwrap().set_config(Some(stable.clone()));
     assert!(check.current());
     assert!(path.exists());
-    state.lock().unwrap().set_config(beta, false);
+    state.lock().unwrap().set_config(Some(beta));
     assert!(!path.exists());
-    state.lock().unwrap().set_config(stable, false);
+    state.lock().unwrap().set_config(Some(stable));
     assert!(!check.publish(Update {
         status: Status::Failed,
         pending: None,
@@ -596,7 +801,7 @@ fn skip_incompatible_artifacts_and_respect_channels() {
     data["channels"]["beta"] = json!(false);
     data["channels"]["stable"]["artifacts"][key] =
         json!({"url":"https://example.com/native.exe","size":10});
-    let (_, Target::Download(file)) = parse(&data)
+    let (_, Target::Download(file, _)) = parse(&data)
         .select(&v, key, ReleaseChannel::Stable, false)
         .unwrap()
     else {

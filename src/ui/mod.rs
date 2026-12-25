@@ -15,6 +15,7 @@ mod tests;
 #[cfg(test)]
 pub(crate) use tests::test_desktop;
 mod storage_panel;
+mod storage_tasks;
 pub(crate) mod theme;
 mod update_panel;
 mod window;
@@ -24,7 +25,7 @@ use crate::plugins::vrchat::DebuggerState;
 use crate::{
     config::*,
     runtime::{Shared, Snapshot, SnapshotRequest},
-    storage::{Document, DocumentKind},
+    storage::{Document, DocumentKind, Operation},
 };
 use bindings::{FieldRole, Removal, ToggleKind};
 pub(crate) use components::install_prompts;
@@ -65,7 +66,16 @@ fn translations(ja: bool) -> V {
     all
 }
 
-pub(crate) fn alert(msg: impl IntoElement, error: bool) -> Div {
+pub(crate) fn alert(id: impl Into<gpui::ElementId>, message: String, error: bool) -> Div {
+    alert_content(id, message.clone(), message, error)
+}
+
+pub(crate) fn alert_content(
+    id: impl Into<gpui::ElementId>,
+    label: String,
+    msg: impl IntoElement,
+    error: bool,
+) -> Div {
     box_row()
         .bg(rgb(if error {
             theme::ERROR_BACKGROUND
@@ -85,6 +95,9 @@ pub(crate) fn alert(msg: impl IntoElement, error: bool) -> Div {
         )
         .child(
             div()
+                .id(id)
+                .role(gpui::Role::Alert)
+                .aria_label(label)
                 .flex_1()
                 .min_w_0()
                 .py(px(2.))
@@ -95,6 +108,8 @@ pub(crate) fn alert(msg: impl IntoElement, error: bool) -> Div {
 
 pub struct Desktop {
     confirming: bool,
+    closing: bool,
+    file_tasks: HashMap<DocumentKind, gpui::Task<()>>,
     config: Document,
     history: Document,
     state: Shared,
@@ -107,14 +122,28 @@ pub struct Desktop {
     language: String,
     open: HashSet<String>,
     fields: TextFields<FieldRole>,
+    recovered_drafts: Vec<String>,
     sliders: HashMap<String, Entity<SliderState>>,
     sequence: String,
     disk_check: Instant,
     error: String,
 }
 
+pub(crate) fn reopen(cx: &mut App) {
+    if let Some(window) = cx.windows().first() {
+        let _ = window.update(cx, |_, window, cx| {
+            cx.activate(true);
+            window.activate_window();
+        });
+    }
+}
+
 impl Desktop {
-    pub(crate) fn start_polling(&self, cx: &mut Context<Self>) {
+    pub(crate) fn start_polling(
+        &self,
+        focus_requested: impl Fn() -> bool + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let (updates, levels) = async_channel::bounded(1);
         self.state.lock().unwrap().level_updates = Some(updates);
         cx.spawn(async move |weak, cx| {
@@ -130,6 +159,9 @@ impl Desktop {
         cx.spawn(async move |weak, cx| {
             loop {
                 executor.timer(Duration::from_millis(100)).await;
+                if focus_requested() {
+                    cx.update(reopen);
+                }
                 if weak.update(cx, |app, cx| app.poll(cx)).is_err() {
                     break;
                 }
@@ -166,38 +198,38 @@ impl Desktop {
     }
 
     fn publish(&mut self) {
-        let settings = self.config.settings();
         let mut state = self.state.lock().unwrap();
-        state.set_config(settings, self.config.invalid);
+        state.set_config(self.config.active_settings());
         self.snap.update = state.update.as_ref().map(|u| u.status.clone());
     }
 
     fn poll(&mut self, cx: &mut Context<Self>) {
+        if self.closing {
+            return;
+        }
         let disk = self.disk_check.elapsed() >= Duration::from_secs(1);
-        let before = self.config.generation;
-        let history_before = self.history.generation;
-        let errors = (self.config.error.clone(), self.history.error.clone());
-        self.config.tick(disk);
-        self.history.tick(disk);
+        self.poll_storage(disk, cx);
         if disk {
             self.disk_check = Instant::now()
         }
-        if before != self.config.generation {
-            self.clear_fields();
-            self.publish();
-        }
+        self.sync_runtime(cx);
+    }
+
+    fn sync_runtime(&mut self, cx: &mut Context<Self>) {
         let request = self.page.snapshot_request();
         let (seen, snapshot) = {
             let mut s = self.state.lock().unwrap();
-            let seen = std::mem::take(&mut s.seen);
+            // Apply discoveries to the history that survives the reset.
+            let seen = if self.history.resetting() {
+                Vec::new()
+            } else {
+                std::mem::take(&mut s.seen)
+            };
             let refresh =
                 !(self.page == Page::Logs && self.logs.paused) && s.changed(request, &self.snap);
             (seen, refresh.then(|| s.snapshot(request)))
         };
-        let notify = snapshot.is_some()
-            || !seen.is_empty()
-            || before != self.config.generation
-            || history_before != self.history.generation;
+        let notify = snapshot.is_some() || !seen.is_empty();
         if !seen.is_empty() && !self.history.invalid {
             let mut h = (*self.history.data).clone();
             crate::storage::history::record(&mut h, seen);
@@ -211,7 +243,7 @@ impl Desktop {
             }
             self.snap = snapshot;
         }
-        if notify || errors != (self.config.error.clone(), self.history.error.clone()) {
+        if notify {
             cx.notify();
         }
     }

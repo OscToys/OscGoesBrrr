@@ -3,7 +3,9 @@ pub mod config;
 pub mod devices;
 mod discovery;
 pub mod outputs;
+mod scan;
 mod state;
+mod transport;
 mod ui;
 #[cfg(any(test, feature = "preview"))]
 pub(crate) use state::OutputSnapshot;
@@ -25,7 +27,7 @@ impl Plugin for Intiface {
         services.browsers.push(Browser {
             service_type: discovery::SERVICE,
             resolve: discovery::targets,
-            publish: |state, urls| state.outputs.intiface.servers = urls,
+            publish: |state, urls| state.outputs.intiface.servers = urls.unwrap_or_default(),
         });
         services.probes.push(Probe::new(
             |a, b| a.intiface == b.intiface,

@@ -32,6 +32,8 @@ impl Desktop {
         for (id, device) in available {
             let id = id.clone();
             let name = names[&id].clone();
+            let link = self.t("link");
+            let label = format!("{link} {name}");
             let selector = format!("unconfigured-{id}");
             rows.push(OutputRow::available(
                 stack()
@@ -43,10 +45,10 @@ impl Desktop {
                             .child(level(&id, Some(device.level), window, cx))
                             .child(device_id(&id, window))
                             .child(
-                                outlined(&format!("link{id}"), theme::SURFACE, window, cx)
+                                outlined(&format!("link{id}"), label, theme::SURFACE, window, cx)
                                     .min_w(px(64.))
                                     .justify_center()
-                                    .child(self.t("link").to_uppercase())
+                                    .child(link.to_uppercase())
                                     .on_click(cx.listener(move |app, _, _, cx| {
                                         app.change(
                                             |c| {
@@ -87,40 +89,29 @@ impl Desktop {
         let is_linear = select(feature, o["preferLinear"] == true).is_some_and(linear);
         let dual = select(feature, false) != select(feature, true);
         let title = names.get(id).cloned().unwrap_or_else(|| id.to_owned());
-        let status = if title.to_lowercase().contains("lovense connect") {
-            "warning"
-        } else if live.is_none() {
-            "error"
-        } else {
-            ""
-        };
-        let offline = live.is_none();
+        let warning = title
+            .to_lowercase()
+            .contains("lovense connect")
+            .then_some("lovense");
+        let error = live
+            .is_none()
+            .then_some(if self.snap.views.intiface.uri.is_some() {
+                "deviceOffline"
+            } else {
+                "deviceUnavailable"
+            });
         let card = OutputCard {
             index: i,
             title,
             provider: "Intiface".into(),
-            status,
+            error,
+            warning,
             level: live.map(|d| d.level),
         };
-        card.render(self, c, window, cx, |app, path, window, cx| {
-            let mut content = inner().gap(px(16.));
-            if offline {
-                content = content.child(alert(
-                    app.t(if app.snap.views.intiface.uri.is_some() {
-                        "deviceOffline"
-                    } else {
-                        "deviceUnavailable"
-                    }),
-                    true,
-                ))
-            }
-            if status == "warning" {
-                content = content.child(alert(app.t("lovense"), false))
-            }
-            content = content.child(app.links(c, path, &levels, is_linear, window, cx));
-            let has_linear = is_linear || o["linear"].is_object();
-            if dual || has_linear {
-                content = content.child(app.device_settings(c, path, dual, has_linear, window, cx));
+        card.render(self, c, window, cx, |app, path, content, window, cx| {
+            let mut content = content.child(app.links(c, path, &levels, is_linear, window, cx));
+            if dual || is_linear {
+                content = content.child(app.device_settings(c, path, dual, is_linear, window, cx));
             }
             content
         })

@@ -68,6 +68,7 @@ impl Desktop {
             });
         });
         let paused = self.logs.paused;
+        let action = self.t(if paused { "resumeLogs" } else { "pauseLogs" });
         let toolbar = box_row()
             .justify_between()
             .child(
@@ -81,10 +82,10 @@ impl Desktop {
                     .child(self.t(if paused { "logsPaused" } else { "logsLive" })),
             )
             .child(
-                outlined("pause", theme::BACKGROUND, window, cx)
+                outlined("pause", action.clone(), theme::BACKGROUND, window, cx)
                     .pl(px(6.))
                     .child(icon(if paused { "play" } else { "pause" }, 18.))
-                    .child(self.t(if paused { "resumeLogs" } else { "pauseLogs" }))
+                    .child(action)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.logs.paused = !app.logs.paused;
                         if !app.logs.paused {

@@ -8,6 +8,44 @@ use std::{
 };
 
 #[gpui::test]
+fn copy_uses_the_unwrapped_parameter_and_value(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = test_desktop(cx);
+    let name = "LongParameter/".repeat(10);
+    let value = "long-value".repeat(12);
+    cx.simulate_resize(size(px(790.), px(740.)));
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            app.show_debugger();
+            app.snap.views.debugger.params = vec![(name.clone(), json!(value))].into();
+            cx.notify();
+        });
+        window.activate_window();
+        window.draw(cx).clear(cx);
+    });
+    let clipboard = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    let key = cx.debug_bounds("copy-name-0").unwrap().center();
+    let data = cx.debug_bounds("copy-value-0").unwrap().center();
+    assert!(key.y < data.y);
+    cx.simulate_click(key, Default::default());
+    assert_eq!(clipboard(cx).as_ref(), Some(&name));
+    cx.update(|window, cx| {
+        window.focus_next(cx);
+        window.draw(cx).clear(cx);
+    });
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-c"
+    } else {
+        "ctrl-c"
+    });
+    assert_eq!(clipboard(cx).as_ref(), Some(&value));
+    cx.simulate_click(key, Default::default());
+    cx.simulate_click(data, Default::default());
+    assert_eq!(clipboard(cx).as_ref(), Some(&value));
+}
+
+#[gpui::test]
 fn debugger_hover_invalidates_on_entry_row_change_and_exit(cx: &mut TestAppContext) {
     use std::{cell::Cell, rc::Rc};
     let (_dir, view, cx) = test_desktop(cx);

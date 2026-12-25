@@ -13,6 +13,8 @@ impl Desktop {
         let port = |v: Option<u16>| v.map(|v| v.to_string()).unwrap_or_else(|| self.t("na"));
         let status = |k: &str| self.t_in("status", k);
         let (query, remote, target) = match s.query {
+            QueryStatus::Searching => ("searching", None, None),
+            QueryStatus::ScanFailed => ("unknownError", None, None),
             QueryStatus::Failed => ("failedToConnectHttpServer", None, None),
             QueryStatus::NotFound => ("vrchatOscqueryBroadcastNotFound", None, None),
             QueryStatus::Connected {
@@ -58,8 +60,14 @@ impl Desktop {
     fn connection_notice(&self) -> Option<(String, Vec<String>)> {
         let (key, reasons): (_, &[&str]) =
             match (&self.snap.views.vrchat.osc, self.snap.views.vrchat.query) {
-                (OscStatus::Connected, _) if self.snap.views.vrchat.bulk => return None,
+                (OscStatus::Connected, query) if self.snap.views.vrchat.bulk => {
+                    return query
+                        .unavailable()
+                        .then(|| (self.t("queryUnavailable"), vec![]));
+                }
                 (OscStatus::Error(reason), _) => return Some((reason.clone(), vec![])),
+                (_, QueryStatus::ScanFailed) => ("scanFailed", &[]),
+                (_, QueryStatus::Searching) => ("searchingForVrchat", &[]),
                 (_, QueryStatus::Failed) => ("httpFailed", &["gameClosed", "oscOff", "otherIssue"]),
                 (_, QueryStatus::NotFound) => ("broadcast", &[]),
                 (OscStatus::SocketStarting, _) => ("starting", &[]),
@@ -96,7 +104,10 @@ impl Desktop {
         };
         let status = if !ready || vrchat.warnings().any(error) {
             "error"
-        } else if vrchat.warnings().next().is_some() || self.snap.views.vrchat.zones.is_empty() {
+        } else if vrchat.query.unavailable()
+            || vrchat.warnings().next().is_some()
+            || vrchat.zones.is_empty()
+        {
             "warning"
         } else {
             ""
@@ -105,7 +116,7 @@ impl Desktop {
         let head = vrchat.header(56., "VRChat".into(), None, status_icon(status));
         vrchat.section(head, || {
             let mut details = inner().gap(px(theme::GUTTER));
-            for warning in self.snap.views.vrchat.warnings() {
+            for (index, warning) in self.snap.views.vrchat.warnings().enumerate() {
                 let label = match warning {
                     Warning::OscDisabled => self.t("oscDisabled"),
                     Warning::SelfDisabled => self.t("selfDisabled"),
@@ -118,9 +129,14 @@ impl Desktop {
                     Warning::HapticsDisabled => self.t("haptics"),
                     Warning::Outdated => self.t("outdated"),
                 };
-                details = details.child(alert(label, error(warning)));
+                details = details.child(alert(("vrchat-warning", index), label, error(warning)));
             }
             if let Some((message, reasons)) = self.connection_notice() {
+                let label = std::iter::once(&message)
+                    .chain(&reasons)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join("\n");
                 let notice = stack()
                     .child(message)
                     .children(reasons.into_iter().map(|reason| {
@@ -130,8 +146,10 @@ impl Desktop {
                             .child(div().w(px(8.)).child("•"))
                             .child(div().flex_1().min_w_0().child(reason))
                     }));
-                details = details.child(alert(notice, true));
-            } else if self.snap.views.vrchat.zones.is_empty()
+                details = details.child(alert_content("vrchat-status", label, notice, !ready));
+            }
+            if ready
+                && self.snap.views.vrchat.zones.is_empty()
                 && !self
                     .snap
                     .views
@@ -141,6 +159,7 @@ impl Desktop {
             {
                 details = details
                     .child(alert(
+                        "no-zones",
                         self.t("noZones") + &self.t("upgrade") + &self.t("upgradeEnd"),
                         false,
                     ))
@@ -173,18 +192,16 @@ impl Desktop {
             .child(self.t("defaults"));
         let head = settings.header(68., self.t("advanced"), Some(detail), None);
         settings.section(head, || {
-            let query = self
-                .toggle(
-                    c,
-                    "/plugins/vrchat/useOscQuery",
-                    ToggleKind::Setting,
-                    window,
-                    cx,
-                )
-                .child(switch_description(
-                    self.t("useQuery"),
-                    self.t("useQueryHelp"),
-                ));
+            let query = self.toggle(
+                c,
+                "/plugins/vrchat/useOscQuery",
+                ToggleKind::Setting {
+                    title: self.t("useQuery"),
+                    help: self.t("useQueryHelp"),
+                },
+                window,
+                cx,
+            );
             let mut proxy = FieldOutline::fixed(theme::DISABLED_BORDER)
                 .field(self.t("proxy"), theme::NESTED)
                 .py(px(15.))
@@ -225,11 +242,12 @@ impl Desktop {
                         .child(self.remove(&path, Removal::Item("removeTarget"), window, cx)),
                 );
             }
+            let label = self.t("addTarget");
             let add =
-                outlined("add-target", theme::NESTED, window, cx)
+                outlined("add-target", label.clone(), theme::NESTED, window, cx)
                     .h(px(37.))
                     .px(px(15.))
-                    .child(self.t("addTarget"))
+                    .child(label)
                     .on_click(cx.listener(|app, _, _, cx| {
                         app.push("/plugins/vrchat/oscProxy", json!(""), cx)
                     }));

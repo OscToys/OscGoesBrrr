@@ -93,6 +93,29 @@ mod tests {
     }
 
     #[test]
+    fn stages_packaged_appimage() -> Result<()> {
+        let Ok(version) = env::var("OGB_TEST_VERSION") else {
+            return Ok(());
+        };
+        let package = format!("target/bundle/OscGoesBrrr-linux-{version}.AppImage");
+        let dir = tempfile::tempdir()?;
+        let image = dir.path().join("Renamed app.AppImage");
+        fs::write(&image, HEADER)?;
+        fs::set_permissions(&image, fs::Permissions::from_mode(0o750))?;
+        let mut pending = stage(&image)?;
+        std::io::copy(&mut fs::File::open(package)?, &mut pending)?;
+        validate(pending.as_file())?;
+        replace(&image, pending)?;
+        assert!(
+            std::process::Command::new(&image)
+                .arg("--appimage-version")
+                .status()?
+                .success()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn invalid_downloads_leave_the_installed_image_alone() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let image = dir.path().join("OGB.AppImage");

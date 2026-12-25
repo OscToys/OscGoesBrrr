@@ -58,11 +58,17 @@ impl Desktop {
                     });
                 });
         }
-        if self.open.contains("dev") {
+        if self.developer_controls() {
             body = self.storage_panels(body, cx);
         }
         if !self.error.is_empty() {
-            body = body.child(self.error.clone())
+            body = body.child(
+                div()
+                    .id("app-error")
+                    .role(gpui::Role::Alert)
+                    .aria_label(self.error.clone())
+                    .child(self.error.clone()),
+            )
         }
         if self.page == Page::Home && self.snap.update != self.home.dismissed_update {
             self.home.dismissed_update = None;
@@ -70,7 +76,7 @@ impl Desktop {
                 body = body.child(self.update_panel(status, cx));
             }
         }
-        if !self.open.contains("dev") {
+        if !self.developer_controls() {
             body = self.storage_panels(body, cx);
         }
         body = body.child(match self.page {

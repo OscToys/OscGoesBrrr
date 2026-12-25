@@ -1,5 +1,6 @@
 //! Shared fixtures for integration tests.
 mod compatibility;
+pub(crate) mod intiface;
 
 use crate::config::defaults;
 use serde_json::{Value as V, json};

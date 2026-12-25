@@ -127,7 +127,10 @@ impl Motion {
             return (current, duration);
         }
         let stop = current + self.velocity.signum() * self.velocity.powi(2) / (2. * accel);
-        let limit = |v: f64| v.max(-speed).min(speed);
+        // Historical profiles allow either sign. The limit bounds speed
+        // in both directions, regardless of the order of the two bounds.
+        let magnitude = speed.abs();
+        let limit = |v: f64| v.clamp(-magnitude, magnitude);
         let up = limit(self.velocity + accel * dt);
         let down = limit(self.velocity - accel * dt);
         let a = current + up * dt;
@@ -151,6 +154,16 @@ impl Motion {
     }
 }
 
+// Commands outlive a DeviceList refresh on the same connection. Only an
+// output tick changes the applied mode. Discovery can change the selection
+// shown in the UI without having sent anything to the device yet.
+#[derive(Clone, Copy, Default)]
+struct CommandState {
+    mode: Option<&'static str>,
+    // A mode switch requires a first position write, even at zero.
+    position: Option<f64>,
+}
+
 #[derive(Default)]
 pub struct Controller {
     pub id: String,
@@ -161,11 +174,12 @@ pub struct Controller {
     capabilities: HashMap<String, Object<Capability>>,
     pub level: f64,
     pub links: Vec<f64>,
-    position: f64,
+    commanded: CommandState,
     last_update: Option<Instant>,
     motion: Motion,
     router: Router,
 }
+
 pub fn devices(raw: &V, config: &Settings) -> Result<Vec<Controller>> {
     let mut result = vec![];
     for d in raw.as_object().context("Expected Devices map")?.values() {
@@ -194,21 +208,43 @@ pub fn devices(raw: &V, config: &Settings) -> Result<Vec<Controller>> {
     result.sort_by_key(|c| (c.device_index, c.feature_index));
     Ok(result)
 }
+
 impl Controller {
+    pub(super) fn resume_commands(&mut self, previous: &Self) {
+        // Indices can be reused on the same connection. Match all device
+        // metadata and this feature, independent of changes to its siblings
+        // or our own selectedOutput preference.
+        let (Some(device), Some(old)) = (
+            self.selection["device"].as_object(),
+            previous.selection["device"].as_object(),
+        ) else {
+            return;
+        };
+        if self.selection["feature"] == previous.selection["feature"]
+            && device.len() == old.len()
+            && device
+                .iter()
+                .all(|(key, value)| key == "DeviceFeatures" || old.get(key) == Some(value))
+        {
+            self.commanded = previous.commanded;
+        }
+    }
+
     pub fn update(&mut self, config: &Settings, inputs: &Inputs, now: Instant) -> Vec<V> {
         let mut commands = vec![];
         let o = config.outputs.intiface.get(&self.id);
         let kind = choose(o.prefer_linear, |k| self.capabilities.contains_key(k)).unwrap();
-        let old = self.selected;
-        let changed = kind != old;
-        if changed {
-            if !linear(old) {
-                commands.push(self.command(old, 0., 0))
-            }
+        if kind != self.selected {
             self.selected = kind;
             Arc::make_mut(&mut self.selection)["selectedOutput"] = json!(kind);
+        }
+        if self.commanded.mode != Some(kind) {
+            commands.extend(self.stop());
+            // A newly connected linear feature starts at rest. Changing modes
+            // on a live feature instead leaves its first write outstanding.
+            self.commanded.position = (self.commanded.mode.is_none() && linear(kind)).then_some(0.);
+            self.commanded.mode = Some(kind);
             self.router.reset();
-            self.position = 0.;
             self.motion.velocity = 0.;
         }
         // The first tick and long pauses use the same bounded motion step.
@@ -236,17 +272,17 @@ impl Controller {
         if linear(kind) {
             let (position, duration) = self.motion.plan(
                 value,
-                self.position,
+                self.commanded.position.unwrap_or_default(),
                 elapsed_ms,
                 now,
                 o.linear,
                 kind == "Position",
             );
-            if changed || position != self.position {
+            if self.commanded.position != Some(position) {
                 commands.push(self.command(kind, position, duration));
-                self.position = position;
+                self.commanded.position = Some(position);
             }
-            self.level = self.position;
+            self.level = position;
         } else {
             self.level = if kind == "Rotate" && reverse {
                 -value
@@ -257,10 +293,12 @@ impl Controller {
         }
         commands
     }
+
     pub fn stop(&self) -> Option<V> {
-        let kind = self.selected;
+        let kind = self.commanded.mode?;
         (!linear(kind)).then(|| self.command(kind, 0., 0))
     }
+
     fn command(&self, kind: &str, level: f64, duration: u32) -> V {
         let [min, max] = self.capabilities[kind].0.value.map(f64::from);
         let signed = kind == "Rotate" && min < 0.;

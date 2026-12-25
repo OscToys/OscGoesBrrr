@@ -14,7 +14,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        if self.config.invalid {
+        if !self.config.ready() {
             return stack();
         }
         let system = self.panel("system", false, window, cx);

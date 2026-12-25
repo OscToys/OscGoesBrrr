@@ -40,18 +40,18 @@ impl Desktop {
                 } else {
                     "noIntiface"
                 };
-                content = content.child(alert(self.t(key), !connected))
+                content = content.child(alert("intiface-status", self.t(key), !connected))
             }
-            content = content.child(
-                self.toggle(
-                    c,
-                    "/plugins/intiface/useIntifaceMdns",
-                    ToggleKind::Setting,
-                    window,
-                    cx,
-                )
-                .child(switch_description(self.t("mdns"), self.t("mdnsHelp"))),
-            );
+            content = content.child(self.toggle(
+                c,
+                "/plugins/intiface/useIntifaceMdns",
+                ToggleKind::Setting {
+                    title: self.t("mdns"),
+                    help: self.t("mdnsHelp"),
+                },
+                window,
+                cx,
+            ));
             if i["useIntifaceMdns"] == true {
                 content = content.child(
                     FieldOutline::fixed(theme::DISABLED_BORDER)

@@ -39,6 +39,12 @@ impl<R> TextFields<R> {
         self.focused.is_some()
     }
 
+    pub fn focused(&self) -> Option<(&str, Option<&R>)> {
+        self.focused
+            .as_ref()
+            .map(|(key, role)| (key.as_str(), role.as_ref()))
+    }
+
     pub fn is_focused(&self, key: &str) -> bool {
         self.focused.as_ref().is_some_and(|(id, _)| id == key)
     }
@@ -190,10 +196,10 @@ impl FieldOutline {
 
 pub fn text_field(
     input: &Entity<InputState>,
-    search_label: Option<&str>,
+    label: &str,
+    search: bool,
     cancel: impl Fn(&mut Window, &mut App) + 'static,
 ) -> Div {
-    let search = search_label.is_some();
     let state = input.clone();
     div()
         .w_full()
@@ -219,9 +225,8 @@ pub fn text_field(
                 .p_0()
                 .h(px(if search { 21. } else { 24. }))
                 .text_size(px(if search { 14. } else { 16. }))
-                .when_some(search_label, |d, label| {
-                    d.cleanable(true).aria_label(label.to_owned())
-                }),
+                .aria_label(label.to_owned())
+                .when(search, |d| d.cleanable(true)),
         )
 }
 

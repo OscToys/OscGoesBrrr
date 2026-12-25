@@ -37,10 +37,14 @@ impl Plugin for Vrchat {
         use diagnostics::Scanner;
         services.background.push(osc::run);
         services.background.push(oscquery::discover);
+        services.background.push(oscquery::parameters);
         services.browsers.push(Browser {
             service_type: oscquery::SERVICE,
             resolve: oscquery::targets,
-            publish: |state, urls| state.inputs.osc.candidates = urls,
+            publish: |state, urls| {
+                state.inputs.osc.scan_failed = urls.is_err();
+                state.inputs.osc.candidates = urls.unwrap_or_default();
+            },
         });
         let mut scanner = Scanner::default();
         services.probes.push(Probe::new(
@@ -48,6 +52,26 @@ impl Plugin for Vrchat {
             move |settings| scanner.scan(&settings.vrchat.vrc_config_dir),
             |state, diagnostics| state.inputs.osc.diagnostics = diagnostics.into(),
         ));
+    }
+
+    fn cancel_io(&self, state: &mut Runtime) {
+        state.inputs.osc.queries.shutdown();
+    }
+
+    fn output_level(&self, state: &mut Runtime, level: Option<f64>) {
+        let enabled =
+            state.outputs_enabled() && !state.config.plugins.vrchat.max_level_param.is_empty();
+        let osc = &mut state.inputs.osc;
+        let Some(level) = level.filter(|_| enabled && osc.endpoint.is_some()) else {
+            osc.levels.clear();
+            return;
+        };
+        // Four ticks cover a brief socket stall. Prefer recent feedback
+        // over replaying a long backlog when the listener catches up.
+        if osc.levels.len() == 4 {
+            osc.levels.pop_front();
+        }
+        osc.levels.push_back(level as f32);
     }
 
     fn view_changed(&self, state: &Runtime, request: SnapshotRequest, views: &Views) -> bool {

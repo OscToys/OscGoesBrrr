@@ -1,11 +1,11 @@
 //! Controls and bindings shared by the built-in plugin editors.
 pub(crate) use super::{
-    Desktop, alert,
+    Desktop, alert, alert_content,
     bindings::{FieldRole, Removal, TextBinding, ToggleKind},
     components::{
-        AccordionRow, FieldOutline, RoundedClip, Wheel, accordion, accordion_group, autocomplete,
-        box_row, choice_group, column, heading, inner, motion, outlined, percentage, row, small,
-        stack, switch, switch_description,
+        AccordionRow, Actionable, FieldOutline, RoundedClip, Wheel, accordion, accordion_group,
+        autocomplete, box_row, choice_group, column, heading, inner, motion, outlined, percentage,
+        row, small, stack, switch,
     },
     icons::icon,
     level,

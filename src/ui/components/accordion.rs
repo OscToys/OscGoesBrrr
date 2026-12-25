@@ -69,7 +69,6 @@ impl Panel {
         leading: Option<Div>,
     ) -> Stateful<Div> {
         let nested = self.nested;
-        let labels = heading(title, detail, nested);
         let key = &self.key;
         let toggle = self.toggle.clone();
         let label = box_row()
@@ -78,10 +77,10 @@ impl Panel {
             .min_w_0()
             .self_stretch()
             .py(px(12. + 8. * self.header))
-            .actionable()
+            .actionable(title.clone())
             .aria_expanded(self.open)
             .children(leading)
-            .child(labels)
+            .child(heading(title, detail, nested))
             .on_click(move |event, window, cx| toggle(event, window, cx));
         accordion(key, height, self.header).child(label)
     }

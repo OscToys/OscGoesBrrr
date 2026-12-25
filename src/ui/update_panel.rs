@@ -1,5 +1,8 @@
 use super::*;
 use crate::update::Status;
+#[cfg(test)]
+use crate::update::{Installation, Update};
+use window::Exit;
 
 impl Desktop {
     pub(super) fn update_panel(&self, status: &Status, cx: &mut Context<Self>) -> Div {
@@ -15,15 +18,13 @@ impl Desktop {
             .child(div().flex_1().min_w_0().whitespace_normal().child(message));
         let body = match status {
             Status::Ready(_) => {
+                let expected = status.clone();
                 body.child(
-                    self.button("install".into(), self.t("install"), true, cx, |app, cx| {
-                        if app.save_before_close(cx)
-                            && matches!(app.snap.update, Some(Status::Ready(_)))
-                        {
-                            app.state.lock().unwrap().install = true;
-                            cx.quit();
-                        }
-                    }),
+                    button("install".into(), self.t("install"), true)
+                        .debug_selector(|| "install".into())
+                        .on_click(cx.listener(move |app, _, window, cx| {
+                            app.request_exit(Exit::Install(expected.clone()), window, cx);
+                        })),
                 )
             }
             Status::Manual(_, url) => {
@@ -44,8 +45,7 @@ impl Desktop {
             box_row()
                 .id("dismiss-update")
                 .debug_selector(|| "dismiss-update".into())
-                .actionable()
-                .aria_label(self.t("dismiss"))
+                .actionable(self.t("dismiss"))
                 .size(px(30.))
                 .justify_center()
                 .rounded_full()
@@ -58,6 +58,122 @@ impl Desktop {
                 })),
         )
     }
+
+    pub(super) fn prepare_install(&mut self, expected: &Status) -> bool {
+        match crate::update::prepare_install(&self.state, expected) {
+            Ok(claimed) => claimed,
+            Err(error) => {
+                self.error = format!("{}  {error:#}", self.t("updateFailed"));
+                self.snap.update = Some(Status::Failed);
+                false
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn install_button_hands_off_after_both_saves_and_recovers_from_helper_failure(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let (dir, view, cx) = test_desktop(cx);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let state = cx.update(|_, cx| {
+        view.update(cx, |app, cx| {
+            app.change(|config| config["releaseChannel"] = json!("beta"), cx);
+            app.state.clone()
+        })
+    });
+    for attempt in 1..=2 {
+        let count = calls.clone();
+        let path = dir.path().to_owned();
+        state.lock().unwrap().update = Some(Update::ready(
+            "2.0.0".into(),
+            Installation::BeforeQuit(Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                let data: V = serde_json::from_slice(&fs::read(path.join("config.json"))?)?;
+                assert_eq!(data["releaseChannel"], "beta");
+                assert!(path.join("backendData.json").exists());
+                anyhow::ensure!(attempt == 2, "helper failed");
+                Ok(())
+            })),
+        ));
+        cx.update(|window, cx| {
+            view.update(cx, |app, cx| app.sync_runtime(cx));
+            window.draw(cx).clear(cx);
+        });
+        let bounds = cx.debug_bounds("install").unwrap();
+        cx.simulate_click(bounds.center(), Default::default());
+        cx.run_until_parked();
+        assert_eq!(calls.load(Ordering::SeqCst), attempt);
+        if attempt == 1 {
+            cx.update(|_, cx| {
+                let app = view.read(cx);
+                assert!(app.error.contains("helper failed"));
+                assert!(matches!(app.snap.update, Some(Status::Failed)));
+                assert!(state.lock().unwrap().outputs_enabled());
+            });
+        }
+    }
+    assert!(state.lock().unwrap().close_requested);
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn install_requires_the_displayed_offer_and_defers_relaunch_until_exit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, view, cx) = test_desktop(cx);
+    let state = cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let update = Update::ready(
+                "2.0.0".into(),
+                Installation::AfterExit(Box::new(|| panic!("early relaunch"))),
+            );
+            let current = update.status.clone();
+            app.state.lock().unwrap().update = Some(update);
+            assert!(!app.prepare_install(&Status::Ready("1.0.0".into())));
+            app.request_exit(Exit::Install(current), window, cx);
+            app.state.clone()
+        })
+    });
+    cx.run_until_parked();
+    assert!(state.lock().unwrap().install_after_exit.is_some());
+}
+
+#[cfg(test)]
+#[gpui::test]
+fn install_never_discards_unsaved_settings(cx: &mut gpui::TestAppContext) {
+    let (dir, view, cx) = test_desktop(cx);
+    let path = dir.path().join("config.json");
+    fs::write(&path, "external").unwrap();
+    cx.update(|window, cx| {
+        view.update(cx, |app, cx| {
+            let update = Update::ready(
+                "2.0.0".into(),
+                Installation::BeforeQuit(Box::new(|| panic!("unexpected install"))),
+            );
+            let expected = update.status.clone();
+            app.state.lock().unwrap().update = Some(update);
+            app.request_exit(Exit::Install(expected), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        let app = view.read(cx);
+        assert!(app.config.conflicted());
+        assert!(app.config.has_pending_changes());
+        let state = app.state.lock().unwrap();
+        assert!(state.install_after_exit.is_none());
+        assert!(!state.close_requested);
+        assert!(matches!(
+            state.update.as_ref().unwrap().status,
+            Status::Ready(_)
+        ));
+    });
+    assert_eq!(fs::read_to_string(path).unwrap(), "external");
 }
 
 #[cfg(test)]

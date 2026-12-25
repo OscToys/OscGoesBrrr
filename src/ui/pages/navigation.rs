@@ -46,7 +46,7 @@ impl Desktop {
                     .p(px(10.))
                     .border_b_1()
                     .border_color(rgb(theme::DIVIDER))
-                    .actionable()
+                    .actionable(self.t(id))
                     .aria_selected(selected)
                     .text_size(px(18.))
                     .line_height(px(20.))
@@ -73,6 +73,8 @@ impl Desktop {
                             Link(_, url) => cx.open_url(url),
                             Internal(page) => {
                                 app.commit_focused(cx);
+                                app.sequence.clear();
+                                app.open.remove("dev");
                                 app.page = page;
                                 app.logs = LogState::default();
                                 app.refresh_snapshot();
@@ -164,7 +166,11 @@ impl Desktop {
                         .id(SharedString::from(format!("lang-{key}")))
                         .occlude()
                         .debug_selector(move || format!("lang-{key}"))
-                        .when(expanded, |d| d.actionable().track_focus(&item))
+                        .when(expanded, |d| {
+                            d.actionable(name.to_owned())
+                                .track_focus(&item)
+                                .aria_selected(self.language == key)
+                        })
                         .px_4()
                         .py(px(6.))
                         .line_height(px(20.))
@@ -191,14 +197,13 @@ impl Desktop {
         let trigger = box_row()
             .id("language")
             .track_focus(&trigger_focus)
-            .aria_label(self.t("language"))
+            .actionable(self.t("language"))
             .bg(motion::mix(theme::CHROME, theme::DIVIDER, hover.amount))
             .aria_expanded(expanded)
             .pl(px(14.))
             .pr(px(12.))
             .text_size(px(15.))
             .h(px(38.))
-            .actionable()
             .child(icon("language", 18.))
             .child(div().flex_1().child(lang.to_string()))
             .child(icon(if expanded { "up" } else { "down" }, 20.))

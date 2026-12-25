@@ -1,50 +1,82 @@
-use super::{config::Connection, devices, discovery::connection_urls};
-use crate::runtime::Shared;
+use super::{config::Connection, devices, discovery::connection_urls, scan::Scanner, transport};
+use crate::runtime::{Runtime, Shared};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value as V, json};
 use std::{
     io::ErrorKind,
-    net::{TcpStream, ToSocketAddrs},
     thread,
     time::{Duration, Instant},
 };
-use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
+use tungstenite::Message;
+
+fn current(state: &Runtime, settings: &Connection) -> bool {
+    state.outputs_enabled() && &state.config.plugins.intiface == settings
+}
+
+// Both schedules start with the first valid device list. Subsequent device
+// notifications must not restart either timer.
+struct ActiveSession {
+    next_output: Instant,
+    scanner: Scanner,
+}
+
+impl ActiveSession {
+    fn new() -> Self {
+        let now = Instant::now();
+        Self {
+            next_output: now,
+            scanner: Scanner::new(now),
+        }
+    }
+
+    fn output_due(&mut self, now: Instant) -> bool {
+        if now < self.next_output {
+            return false;
+        }
+        let interval = Duration::from_secs_f64(1. / 15.);
+        self.next_output += interval;
+        if self.next_output < now {
+            self.next_output = now + interval;
+        }
+        true
+    }
+}
+
+enum Phase {
+    ServerInfo(u32),
+    DeviceList(u32),
+    Active(ActiveSession),
+}
+
+impl Phase {
+    fn pending(&self, id: u32) -> Option<&'static str> {
+        match self {
+            Self::ServerInfo(expected) if *expected == id => Some("RequestServerInfo"),
+            Self::DeviceList(expected) if *expected == id => Some("RequestDeviceList"),
+            _ => None,
+        }
+    }
+}
 
 struct Session {
-    ws: WebSocket<MaybeTlsStream<TcpStream>>,
+    ws: transport::Socket,
     id: u32,
 }
 impl Session {
-    fn connect(uri: &str) -> Result<Self> {
-        let url = url::Url::parse(uri)?;
-        let host = url
-            .host_str()
-            .context("Missing host")?
-            .trim_matches(['[', ']']);
-        let port = url.port_or_known_default().context("Missing port")?;
-        let socket = (host, port)
-            .to_socket_addrs()?
-            .find_map(|a| TcpStream::connect_timeout(&a, Duration::from_secs(2)).ok())
-            .context("Connection failed")?;
-        socket.set_nodelay(true)?;
-        socket.set_write_timeout(Some(Duration::from_secs(1)))?;
-        socket.set_read_timeout(Some(Duration::from_secs(3)))?;
-        let (ws, _) = tungstenite::client_tls(uri, socket)?;
-        let tcp = match ws.get_ref() {
-            MaybeTlsStream::Plain(s) => s,
-            MaybeTlsStream::NativeTls(s) => s.get_ref(),
-            _ => bail!("Unsupported socket"),
-        };
-        tcp.set_read_timeout(Some(Duration::from_millis(8)))?;
-        Ok(Self { ws, id: 0 })
-    }
     fn send(&mut self, kind: &str, mut args: V) -> Result<u32> {
         self.id = self.id % 1_000_000_000 + 1;
         args["Id"] = json!(self.id);
         self.ws
-            .send(Message::Text(json!([{(kind):args}]).to_string().into()))?;
+            .send(Message::Text(json!([{(kind):args}]).to_string().into()))
+            .with_context(|| format!("Could not send {kind} request {}", self.id))?;
         Ok(self.id)
     }
+    fn output(&mut self, state: &Shared, command: V) -> Result<()> {
+        self.send("OutputCmd", command)?;
+        state.lock().unwrap().traffic.commands += 1;
+        Ok(())
+    }
+
     fn run(&mut self, state: &Shared, uri: &str, settings: &Connection) -> Result<()> {
         let hello = self.send(
             "RequestServerInfo",
@@ -55,15 +87,11 @@ impl Session {
             }),
         )?;
         let start = Instant::now();
-        let mut request = None;
-        let mut ready = false;
-        let mut scan = start + Duration::from_secs(1);
-        let mut scanning = false;
-        let mut next = start;
+        let mut phase = Phase::ServerInfo(hello);
         loop {
             let commands = {
                 let mut s = state.lock().unwrap();
-                if s.quit || &s.config.plugins.intiface != settings {
+                if !current(&s, settings) {
                     let stops = s
                         .outputs
                         .intiface
@@ -73,39 +101,34 @@ impl Session {
                         .collect::<Vec<_>>();
                     drop(s);
                     for stop in stops {
-                        self.send("OutputCmd", stop)?;
+                        self.output(state, stop)?;
                     }
                     self.ws.close(None)?;
                     return Ok(());
                 }
-                if ready && Instant::now() >= next {
-                    let interval = Duration::from_secs_f64(1. / 15.);
-                    next += interval;
-                    if next < Instant::now() {
-                        next = Instant::now() + interval
-                    }
+                if let Phase::Active(session) = &mut phase
+                    && session.output_due(Instant::now())
+                {
                     super::Intiface::tick(&mut s)
                 } else {
                     vec![]
                 }
             };
             for cmd in commands {
-                self.send("OutputCmd", cmd)?;
+                self.output(state, cmd)?;
             }
-            if ready && Instant::now() >= scan {
-                self.send(
-                    if scanning {
-                        "StopScanning"
-                    } else {
-                        "StartScanning"
-                    },
-                    json!({}),
-                )?;
-                scanning = !scanning;
-                scan = Instant::now() + Duration::from_secs(if scanning { 10 } else { 1 });
+            if let Phase::Active(session) = &mut phase
+                && let Some(id) = session
+                    .scanner
+                    .tick(Instant::now(), |kind| self.send(kind, json!({})))?
+            {
+                state
+                    .lock()
+                    .unwrap()
+                    .log(format!("Intiface scan request {id} at {uri} timed out"));
             }
             ensure!(
-                ready || start.elapsed() < Duration::from_secs(3),
+                matches!(phase, Phase::Active(_)) || start.elapsed() < Duration::from_secs(3),
                 "Handshake timed out"
             );
             let msg = match self.ws.read() {
@@ -129,22 +152,37 @@ impl Session {
                 let Some(id) = p["Id"].as_u64().and_then(|n| u32::try_from(n).ok()) else {
                     continue;
                 };
+                if let Phase::Active(session) = &mut phase
+                    && matches!(kind.as_str(), "Ok" | "Error")
+                {
+                    session.scanner.reply(id, kind == "Ok", Instant::now());
+                }
                 if kind == "Error" {
-                    if !ready {
-                        bail!("Handshake failed: {}", p["ErrorMessage"])
+                    if let Some(operation) = phase.pending(id) {
+                        bail!("{operation} request {id} failed: {}", p["ErrorMessage"])
                     }
-                    state
-                        .lock()
-                        .unwrap()
-                        .log(format!("Intiface {}", p["ErrorMessage"]));
-                } else if !ready && id == hello && request.is_none() && kind == "ServerInfo" {
-                    request = Some(self.send("RequestDeviceList", json!({}))?);
-                } else if kind == "DeviceList" && (ready || request == Some(id)) {
-                    let settings = state.lock().unwrap().config.clone();
-                    match devices::devices(&p["Devices"], &settings) {
+                    state.lock().unwrap().log(format!(
+                        "Intiface request {id} at {uri}: {}",
+                        p["ErrorMessage"]
+                    ));
+                } else if kind == "ServerInfo"
+                    && matches!(phase, Phase::ServerInfo(expected) if id == expected)
+                {
+                    phase = Phase::DeviceList(self.send("RequestDeviceList", json!({}))?);
+                } else if kind == "DeviceList"
+                    && (matches!(phase, Phase::Active(_))
+                        || matches!(phase, Phase::DeviceList(expected) if id == expected))
+                {
+                    let config = state.lock().unwrap().config.clone();
+                    match devices::devices(&p["Devices"], &config) {
                         Ok(devices) => {
-                            ready = true;
                             let mut s = state.lock().unwrap();
+                            if !current(&s, settings) {
+                                continue;
+                            }
+                            if matches!(phase, Phase::DeviceList(_)) {
+                                phase = Phase::Active(ActiveSession::new());
+                            }
                             if super::Intiface::replace_devices(&mut s, uri, devices) {
                                 s.log(format!("Intiface connected to {uri}"));
                             }
@@ -160,6 +198,16 @@ impl Session {
     }
 }
 
+fn try_server(state: &Shared, uri: &str, settings: &Connection) -> Result<()> {
+    let cancelled = || !current(&state.lock().unwrap(), settings);
+    if let Some(ws) = transport::connect(uri, cancelled)?
+        && !cancelled()
+    {
+        Session { ws, id: 0 }.run(state, uri, settings)?;
+    }
+    Ok(())
+}
+
 pub fn run(state: Shared) {
     loop {
         let (settings, servers) = {
@@ -167,32 +215,37 @@ pub fn run(state: Shared) {
             if s.quit {
                 return;
             }
+            // Wait for valid settings before selecting a server. This also
+            // covers startup when there is no previous valid configuration.
+            if !s.outputs_enabled() {
+                drop(s);
+                thread::park_timeout(Duration::from_millis(100));
+                continue;
+            }
             (
                 s.config.plugins.intiface.clone(),
                 s.outputs.intiface.servers.clone(),
             )
         };
         for uri in connection_urls(&settings, servers) {
-            let result =
-                Session::connect(&uri).and_then(|mut session| session.run(&state, &uri, &settings));
+            let result = try_server(&state, &uri, &settings);
             let mut s = state.lock().unwrap();
-            let connected = s.outputs.intiface.disconnect();
-            if let Err(e) = result {
-                s.log(format!("Intiface {uri}: {e}"))
+            let connected = super::Intiface::disconnect(&mut s);
+            if !current(&s, &settings) {
+                break;
             }
-            if connected || s.quit || s.config.plugins.intiface != settings {
+            if let Err(e) = result {
+                s.log(format!("Intiface {uri}: {e:#}"))
+            }
+            if connected {
                 break;
             }
         }
         for _ in 0..20 {
-            thread::park_timeout(Duration::from_millis(50));
-            let s = state.lock().unwrap();
-            if s.quit {
-                return;
-            }
-            if s.config.plugins.intiface != settings {
+            if !current(&state.lock().unwrap(), &settings) {
                 break;
             }
+            thread::park_timeout(Duration::from_millis(50));
         }
     }
 }

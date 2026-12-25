@@ -28,7 +28,13 @@ pub(super) struct ParameterCell {
     name: String,
     value: String,
     color: u32,
-    stacked: bool,
+    split: Split,
+}
+
+#[derive(Clone, Copy)]
+enum Split {
+    SideBySide(Pixels),
+    Stacked(Pixels),
 }
 
 #[derive(Clone, Copy)]
@@ -158,10 +164,38 @@ impl CellMetrics {
             name,
             value: display,
             color,
-            stacked,
+            split: if stacked {
+                Split::Stacked(px(PAD_Y + LINE_HEIGHT * name_lines as f32))
+            } else {
+                Split::SideBySide(px(PAD_X) + (self.inner + a - b) / 2.)
+            },
         };
         (cell, lines)
     }
+}
+
+// The measured strings can contain synthetic line breaks. Copy the source
+// text from this frame, even if a newer snapshot has reordered the grid.
+fn copy_field(id: &'static str, index: usize, label: String, text: String) -> gpui::Stateful<Div> {
+    let text = gpui::SharedString::from(text);
+    let click_text = text.clone();
+    div()
+        .id((id, index))
+        .debug_selector(move || format!("{id}-{index}"))
+        .actionable(format!("{label}: {text}"))
+        .tooltip(move |window, cx| {
+            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+        })
+        .on_key_down(move |event, _, cx| {
+            let key = &event.keystroke;
+            if key.key == "c" && (key.modifiers.control || key.modifiers.platform) {
+                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_string()));
+                cx.stop_propagation();
+            }
+        })
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(click_text.to_string()));
+        })
 }
 
 impl ParameterCell {
@@ -174,13 +208,33 @@ impl ParameterCell {
         col: usize,
         cols: usize,
         last_row: bool,
+        source: &(String, V),
+        app: &Desktop,
     ) -> impl IntoElement {
+        let name = copy_field("copy-name", i, app.t("copyParameterName"), source.0.clone());
+        let value = copy_field(
+            "copy-value",
+            i,
+            app.t("copyParameterValue"),
+            parameter_text(&source.1),
+        );
+        let targets = div().absolute().inset_0().flex();
+        let targets = match self.split {
+            Split::SideBySide(width) => targets
+                .flex_row()
+                .child(name.w(width))
+                .child(value.flex_1()),
+            Split::Stacked(height) => targets
+                .flex_col()
+                .child(name.h(height))
+                .child(value.flex_1()),
+        };
         div()
+            .relative()
             .w(relative(1. / cols as f32))
             .id(("parameter", i))
             .debug_selector(move || format!("parameter-{i}"))
-            .role(gpui::Role::Label)
-            .aria_label(format!("{} {}", self.name, self.value))
+            .role(gpui::Role::Group)
             .hover(|s| s.bg(rgb(theme::ROW_HOVER)))
             .child(
                 gpui::canvas(
@@ -198,7 +252,7 @@ impl ParameterCell {
                             window,
                             cx,
                         );
-                        if self.stacked {
+                        if matches!(self.split, Split::Stacked(_)) {
                             inner.origin.y = bottom;
                         }
                         self.metrics.paint_text(
@@ -227,5 +281,6 @@ impl ParameterCell {
                 )
                 .size_full(),
             )
+            .child(targets)
     }
 }

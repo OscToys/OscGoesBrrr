@@ -2,6 +2,9 @@
 #[cfg(target_os = "linux")]
 mod appimage;
 mod config;
+mod instance;
+#[cfg(any(target_os = "macos", test))]
+mod macos;
 mod plugins;
 mod routing;
 mod runtime;
@@ -14,6 +17,7 @@ use anyhow::{Context, Result};
 use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use std::{
     fs,
+    rc::Rc,
     sync::{Arc, Mutex},
 };
 use storage::{Document, DocumentKind};
@@ -31,6 +35,15 @@ fn install_panic_log(dir: &std::path::Path) {
 }
 
 fn launch(smoke: bool) -> Result<()> {
+    let instance = if smoke {
+        None
+    } else {
+        let Some(primary) = instance::Instance::acquire(&storage::installed_directory()?)? else {
+            return Ok(());
+        };
+        Some(Rc::new(primary))
+    };
+    let activation = instance.as_ref().map(Rc::downgrade);
     let scratch = smoke.then(tempfile::tempdir).transpose()?;
     let dir = match &scratch {
         Some(temp) => temp.path().to_owned(),
@@ -48,11 +61,32 @@ fn launch(smoke: bool) -> Result<()> {
     let config = Document::open(&dir, DocumentKind::Config);
     let history = Document::open(&dir, DocumentKind::History);
     let mut runtime = runtime::Runtime::default();
-    runtime.set_config(config.settings(), config.invalid);
+    runtime.set_config(config.active_settings());
     let shared = Arc::new(Mutex::new(runtime));
     let worker = (!smoke).then(|| runtime::start(&shared));
+    let shutdown = {
+        let state = shared.clone();
+        let cleanup = Rc::new(std::cell::Cell::new(Some(move || {
+            if let Some(worker) = worker {
+                worker.shutdown(&state);
+            }
+            drop(lock);
+            drop(instance);
+            drop(scratch);
+        })));
+        move || {
+            if let Some(cleanup) = cleanup.take() {
+                cleanup();
+            }
+        }
+    };
+    let on_quit = shutdown.clone();
     let ui_state = shared.clone();
-    gpui_kit::application()
+    let application = gpui_kit::application();
+    if !smoke {
+        application.on_reopen(ui::reopen);
+    }
+    application
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
@@ -62,7 +96,26 @@ fn launch(smoke: bool) -> Result<()> {
                 gpui_component::scroll::ScrollbarMode::Always,
                 cx,
             );
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+            // AppKit terminates inside the event loop. Finish synchronous
+            // cleanup here, with a fallback for platforms where run returns.
+            cx.on_app_quit(move |_| {
+                on_quit();
+                async {}
+            })
+            .detach();
+            cx.on_window_closed(|cx, _| {
+                #[cfg(target_os = "macos")]
+                macos::allow_quit();
+                cx.quit();
+            })
+            .detach();
+            #[cfg(target_os = "macos")]
+            let Some(quit_requests) = macos::intercept_quit() else {
+                assert!(!smoke, "Could not register the macOS quit handler");
+                show_error("Could not register the macOS quit handler.");
+                cx.quit();
+                return;
+            };
             let mut options = WindowOptions {
                 show: !smoke,
                 focus: !smoke,
@@ -83,8 +136,17 @@ fn launch(smoke: bool) -> Result<()> {
                 window.set_window_title("OscGoesBrrr");
                 cx.new(|cx| {
                     let desktop = ui::Desktop::new(config, history, ui_state, window, cx);
-                    if !smoke {
-                        desktop.start_polling(cx);
+                    #[cfg(target_os = "macos")]
+                    ui::Desktop::listen_for_quit(quit_requests, window, cx);
+                    if let Some(activation) = activation {
+                        desktop.start_polling(
+                            move || {
+                                activation
+                                    .upgrade()
+                                    .is_some_and(|app| app.focus_requested())
+                            },
+                            cx,
+                        );
                     }
                     desktop
                 })
@@ -100,6 +162,8 @@ fn launch(smoke: bool) -> Result<()> {
                         panic!("{error:#}")
                     }
                     show_error(&error.to_string());
+                    #[cfg(target_os = "macos")]
+                    macos::allow_quit();
                     cx.update(|cx| cx.quit());
                 } else if smoke {
                     cx.update(|cx| cx.quit());
@@ -107,15 +171,10 @@ fn launch(smoke: bool) -> Result<()> {
             })
             .detach();
         });
-    if let Some(worker) = worker {
-        worker.shutdown(&shared);
-    }
-    drop(lock);
-    let mut s = shared.lock().unwrap();
-    if s.install
-        && let Some(update) = s.update.take()
-    {
-        update.install()?;
+    shutdown();
+    let install = shared.lock().unwrap().install_after_exit.take();
+    if let Some(install) = install {
+        install()?;
     }
     Ok(())
 }

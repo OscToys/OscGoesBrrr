@@ -9,13 +9,14 @@ use gpui_component::{
 /// GPUI dispatches Enter and Space to the same click handler as the mouse.
 /// Keep keyboard focus visible without changing a control's measurements.
 pub trait Actionable {
-    fn actionable(self) -> Self;
+    fn actionable(self, label: String) -> Self;
 }
 
 impl Actionable for Stateful<Div> {
-    fn actionable(self) -> Self {
+    fn actionable(self, label: String) -> Self {
         self.tab_index(0)
             .role(gpui::Role::Button)
+            .aria_label(label)
             .cursor_pointer()
             .focus_visible(|style| {
                 style.shadow(vec![gpui::BoxShadow {
@@ -38,13 +39,18 @@ pub fn button(id: String, label: String, selected: bool) -> Button {
 
 pub fn choice_group<T: 'static>(
     id: &str,
+    label: String,
     choices: &[(&'static str, String, bool)],
     window: &mut Window,
     cx: &mut Context<T>,
     select: impl Fn(&mut T, &'static str, &mut Context<T>) + 'static,
-) -> Div {
+) -> Stateful<Div> {
     let select = std::rc::Rc::new(select);
-    let mut group = box_row().gap_0();
+    let mut group = box_row()
+        .id(SharedString::from(format!("choices-{id}")))
+        .role(gpui::Role::Group)
+        .aria_label(label)
+        .gap_0();
     for (i, (key, label, selected)) in choices.iter().enumerate() {
         let key = *key;
         let choice = option(
@@ -99,7 +105,10 @@ fn option(
         };
         let hover = motion::Hover::new(&id, motion::FAST, window, cx);
         let bg = background.blend(rgb(color).opacity(0.08 * hover.amount));
-        let button = button.actionable().aria_toggled(selected.into()).bg(bg);
+        let button = button
+            .actionable(label)
+            .aria_toggled(selected.into())
+            .bg(bg);
         motion::ripple(
             &id,
             hover.bind(button),
@@ -113,15 +122,26 @@ fn option(
 
 // DropdownMenu needs the library's Button as its focusable trigger. Let
 // the surrounding row or outline supply its own colors and press feedback.
-pub fn menu_trigger(id: &str, cx: &App) -> Button {
-    Button::new(SharedString::from(id.to_owned()))
+pub fn menu_trigger(path: &str, generation: u64, label: String, cx: &App) -> Button {
+    // GPUI caches an open popup by its trigger ID. A replacement document
+    // must start with fresh popup state even if it has the same row paths.
+    let marker = path.to_owned();
+    Button::new(SharedString::from(format!("menu-{generation}-{path}")))
+        .accessibility_label(label)
+        .debug_selector(move || format!("menu-{marker}"))
         .custom(ButtonCustomVariant::new(cx))
         .cursor_pointer()
 }
 
-pub fn outlined(id: &str, backdrop: u32, window: &mut Window, cx: &mut App) -> Stateful<Div> {
+pub fn outlined(
+    id: &str,
+    label: String,
+    backdrop: u32,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     outlined_frame(id, backdrop, window, cx)
-        .actionable()
+        .actionable(label)
         .px(px(9.))
 }
 
@@ -149,8 +169,7 @@ pub fn delete_button(id: &str, label: String, window: &mut Window, cx: &mut App)
     let hover = motion::Hover::new(id, motion::FAST, window, cx);
     let control = box_row()
         .id(SharedString::from(id.to_owned()))
-        .actionable()
-        .aria_label(label)
+        .actionable(label)
         .size(px(30.))
         .justify_center()
         .rounded_full()
@@ -180,7 +199,7 @@ fn tab_order_and_keyboard_activation(cx: &mut gpui::TestAppContext) {
                 view.toggled = !view.toggled;
                 cx.notify();
             }));
-            let action = outlined("action", theme::SURFACE, window, cx)
+            let action = outlined("action", "Action".into(), theme::SURFACE, window, cx)
                 .child("Action")
                 .on_click(cx.listener(|view, _, _, _| view.clicks += 1));
             stack().child(toggle).child(action)

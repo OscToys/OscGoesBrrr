@@ -4,25 +4,32 @@ use gpui::{Context, EventEmitter, FocusHandle, Focusable, KeyDownEvent, PromptRe
 pub(crate) fn install_prompts(cx: &mut App) {
     cx.set_prompt_builder(|_, title, detail, actions, handle, window, cx| {
         let dialog = cx.new(|cx| Dialog {
-            focus: cx.focus_handle(),
+            actions: actions
+                .iter()
+                .map(|action| DialogAction {
+                    label: action.label().to_string(),
+                    focus: cx.focus_handle(),
+                })
+                .collect(),
             title: title.to_owned(),
             detail: detail.unwrap_or_default().to_owned(),
-            labels: actions.iter().map(|a| a.label().to_uppercase()).collect(),
             cancel: actions.iter().position(|a| a.is_cancel()),
-            selected: None,
             closing: false,
         });
         handle.with_view(dialog, window, cx)
     });
 }
 
-struct Dialog {
+struct DialogAction {
+    label: String,
     focus: FocusHandle,
+}
+
+struct Dialog {
+    actions: Vec<DialogAction>,
     title: String,
     detail: String,
-    labels: Vec<String>,
     cancel: Option<usize>,
-    selected: Option<usize>,
     closing: bool,
 }
 
@@ -30,7 +37,8 @@ impl EventEmitter<PromptResponse> for Dialog {}
 
 impl Focusable for Dialog {
     fn focus_handle(&self, _: &App) -> FocusHandle {
-        self.focus.clone()
+        // PromptHandle restores the previous focus when the response arrives.
+        self.actions[self.cancel.unwrap_or(0)].focus.clone()
     }
 }
 
@@ -62,23 +70,25 @@ impl Dialog {
         }
     }
 
-    fn key(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
+        let focused = self.actions.iter().position(|a| a.focus.is_focused(window));
         match event.keystroke.key.as_str() {
             "escape" => self.dismiss(cx),
-            "tab" | "left" | "right" if !self.labels.is_empty() => {
-                let count = self.labels.len();
+            "tab" | "left" | "right" => {
+                window.prevent_default();
+                let count = self.actions.len();
                 let forward = !event.keystroke.modifiers.shift && event.keystroke.key != "left";
-                self.selected = Some(match self.selected {
-                    None if forward => count - 1,
-                    None => 0,
+                // Actions are rendered in reverse order, with Cancel first.
+                let next = match focused {
+                    None => self.cancel.unwrap_or(0),
                     Some(i) if forward => (i + count - 1) % count,
                     Some(i) => (i + 1) % count,
-                });
-                cx.notify();
+                };
+                window.focus(&self.actions[next].focus, cx);
             }
             "enter" | "space" => {
-                if let Some(i) = self.selected {
+                if let Some(i) = focused {
                     self.answer(i, cx);
                 }
             }
@@ -91,26 +101,28 @@ impl Render for Dialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let opacity = motion::fade("confirm", !self.closing, window, cx);
         let mut actions = box_row().justify_end().p(px(8.));
-        for (i, label) in self.labels.iter().enumerate().rev() {
-            let cancel = self.cancel == Some(i);
+        for (i, action) in self.actions.iter().enumerate().rev() {
+            // The final choice before Cancel is the destructive action.
+            let destructive = self.cancel == Some(i + 1);
             let id = format!("confirm-{i}");
             let hover = motion::Hover::new(&id, motion::BUTTON, window, cx);
-            let color = if cancel {
+            let color = if !destructive {
                 theme::PRIMARY
             } else {
                 theme::FOREGROUND
             };
-            let bg = if cancel {
+            let bg = if !destructive {
                 rgb(theme::PRIMARY).opacity(0.08 * hover.amount)
             } else {
                 motion::mix(theme::ERROR, theme::DESTRUCTIVE, hover.amount)
             };
             let button = div()
-                .id(i)
+                .id(SharedString::from(id.clone()))
                 .debug_selector(move || format!("dialog-{i}"))
-                .cursor_pointer()
+                .actionable(action.label.clone())
+                .track_focus(&action.focus)
                 .rounded(px(theme::RADIUS))
-                .px(px(if cancel { 10. } else { 16. }))
+                .px(px(if destructive { 16. } else { 10. }))
                 .min_w(px(64.))
                 .text_center()
                 .h(px(36.))
@@ -120,12 +132,9 @@ impl Render for Dialog {
                 .text_color(rgb(color))
                 .bg(bg)
                 .border_1()
-                .border_color(rgb(theme::FOREGROUND).opacity(if self.selected == Some(i) {
-                    1.
-                } else {
-                    0.
-                }))
-                .child(label.clone())
+                .border_color(gpui::transparent_black())
+                .focus(|style| style.border_color(rgb(theme::FOREGROUND)))
+                .child(action.label.to_uppercase())
                 .on_click(cx.listener(move |dialog, _, _, cx| {
                     cx.stop_propagation();
                     dialog.answer(i, cx);
@@ -143,8 +152,10 @@ impl Render for Dialog {
             .size_full()
             .opacity(opacity)
             .occlude()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(Self::key))
+            .capture_key_down(cx.listener(Self::key))
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
             .flex()
             .items_center()
             .justify_center()
@@ -152,6 +163,10 @@ impl Render for Dialog {
             .child(
                 div()
                     .id("confirmation")
+                    .role(gpui::Role::AlertDialog)
+                    .aria_label(self.title.clone())
+                    .aria_description(self.detail.clone())
+                    .a11y_synthetic_children(|tree| tree.parent_node().set_modal())
                     .occlude()
                     .on_mouse_down_out(cx.listener(|dialog, _, _, cx| {
                         cx.stop_propagation();

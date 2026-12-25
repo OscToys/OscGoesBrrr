@@ -28,6 +28,19 @@ fn bulk_wait_does_not_report_missing_packets(cx: &mut TestAppContext) {
                 assert_eq!(app.connection_notice(), Some((waiting, vec![])));
                 app.snap.views.vrchat.bulk = true;
                 assert!(app.connection_notice().is_none());
+                let connected = app.snap.views.vrchat.query;
+                for status in [
+                    QueryStatus::Failed,
+                    QueryStatus::NotFound,
+                    QueryStatus::ScanFailed,
+                ] {
+                    app.snap.views.vrchat.query = status;
+                    assert_eq!(
+                        app.connection_notice(),
+                        Some((app.t("queryUnavailable"), vec![]))
+                    );
+                }
+                app.snap.views.vrchat.query = connected;
             }
         });
     });
@@ -57,6 +70,35 @@ fn advanced_description_grows_the_header_at_narrow_widths(cx: &mut TestAppContex
     let wide = header_height(1440.);
     assert!(header_height(700.) >= wide + px(19.));
     assert_eq!(header_height(1440.), wide);
+}
+
+#[gpui::test]
+fn leaving_an_unchanged_filter_preserves_the_saved_identifier(cx: &mut TestAppContext) {
+    let (_dir, view, cx) = test_desktop(cx);
+    let mut output = new_output("intiface.0.0");
+    output["links"][0]["filter"] = json!({"include":["Blue Zone"],"exclude":["Red Zone"]});
+    cx.simulate_resize(size(px(1024.), px(1200.)));
+    cx.update(|window, cx| {
+        cx.set_reduce_motion(true);
+        view.update(cx, |app, cx| {
+            app.change(|data| data["outputs"] = json!([output]), cx);
+            app.expand_panels(&["/outputs/0", "/outputs/0/links/0"]);
+            cx.notify();
+        });
+        window.draw(cx).clear(cx);
+        window.activate_window();
+    });
+    let original = cx.update(|_, cx| view.read(cx).test_config().clone());
+    for id in [
+        "filter-/outputs/0/links/0/filter/include/0",
+        "filter-/outputs/0/links/0/filter/exclude/0",
+    ] {
+        let pos = cx.debug_bounds(id).unwrap().center();
+        cx.simulate_click(pos, Default::default());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.update(|_, cx| assert_eq!(view.read(cx).test_config(), &original));
 }
 
 #[gpui::test]
@@ -122,14 +164,19 @@ fn filter_autocomplete_accepts_keys_mouse_and_free_text(cx: &mut TestAppContext)
     cx.simulate_click(choice, Default::default());
     draw(cx);
     assert_eq!(value(cx, "exclude"), "Green");
+    let select_all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
     cx.simulate_click(include, Default::default());
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(select_all);
     cx.simulate_input("Test");
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert_eq!(value(cx, "include"), "Blueberry");
     cx.simulate_click(include, Default::default());
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(select_all);
     cx.simulate_input(" Other,Id ");
     cx.simulate_keystrokes("enter");
     draw(cx);
@@ -145,7 +192,7 @@ fn filter_autocomplete_accepts_keys_mouse_and_free_text(cx: &mut TestAppContext)
         });
     });
     cx.simulate_click(include, Default::default());
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(select_all);
     cx.simulate_input("Zone");
     draw(cx);
     cx.simulate_keystrokes("up");
@@ -183,7 +230,7 @@ fn filter_autocomplete_accepts_keys_mouse_and_free_text(cx: &mut TestAppContext)
         });
     });
     cx.simulate_click(include, Default::default());
-    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_keystrokes(select_all);
     cx.simulate_input("Zone");
     draw(cx);
     let popup = cx.debug_bounds("suggestion-list").unwrap();

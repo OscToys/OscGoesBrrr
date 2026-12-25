@@ -28,6 +28,14 @@ pub trait Plugin: Sync {
 
     fn register(&self, _services: &mut crate::runtime::Services) {}
 
+    /// Interrupt pending I/O on shutdown. Called while holding the runtime
+    /// lock, so worker cleanup and joins must happen elsewhere.
+    fn cancel_io(&self, _state: &mut Runtime) {}
+
+    /// Queue feedback without doing I/O under the runtime lock. None marks
+    /// a change of devices or settings that invalidates outstanding samples.
+    fn output_level(&self, _state: &mut Runtime, _level: Option<f64>) {}
+
     fn view_changed(&self, _state: &Runtime, _request: SnapshotRequest, _views: &Views) -> bool {
         false
     }

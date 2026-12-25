@@ -11,10 +11,24 @@ pub(crate) fn interface_ips() -> impl Iterator<Item = IpAddr> {
         .map(|i| i.ip())
 }
 
+#[derive(Clone, Copy)]
 pub struct Browser {
     pub service_type: &'static str,
     pub resolve: fn(&ResolvedService) -> Vec<String>,
-    pub publish: fn(&mut Runtime, Vec<String>),
+    pub publish: fn(&mut Runtime, Result<Vec<String>>),
+}
+
+impl Browser {
+    fn fail(self, state: &Shared, error: anyhow::Error) {
+        let mut state = state.lock().unwrap();
+        if !state.quit {
+            state.log(format!(
+                "Discovery for {} failed: {error}",
+                self.service_type
+            ));
+            (self.publish)(&mut state, Err(error));
+        }
+    }
 }
 
 fn browse(state: Shared, service: &ServiceDaemon, browser: Browser) -> Result<()> {
@@ -37,17 +51,26 @@ fn browse(state: Shared, service: &ServiceDaemon, browser: Browser) -> Result<()
             if s.quit {
                 return;
             }
-            (browser.publish)(&mut s, targets);
+            (browser.publish)(&mut s, Ok(targets));
         }
+        browser.fail(&state, anyhow::anyhow!("mDNS browser disconnected"));
     });
     Ok(())
 }
 
 pub(super) fn start(state: &Shared, browsers: Vec<Browser>) -> Option<ServiceDaemon> {
-    let service = ServiceDaemon::new().ok()?;
+    let service = match ServiceDaemon::new() {
+        Ok(service) => service,
+        Err(error) => {
+            for browser in browsers {
+                browser.fail(state, anyhow::anyhow!("{error}"));
+            }
+            return None;
+        }
+    };
     for browser in browsers {
         if let Err(e) = browse(state.clone(), &service, browser) {
-            state.lock().unwrap().log(format!("Discovery: {e}"));
+            browser.fail(state, e);
         }
     }
     Some(service)

@@ -42,11 +42,10 @@ pub fn switch(
             d.w_full().px(px(12.)).gap(px(9.)).min_h(px(38.))
         })
         .when(!regular, |d| d.h(px(24.)))
-        .actionable()
+        .actionable(label)
         .role(gpui::Role::Switch)
         .aria_toggled(on.into())
-        .child(track)
-        .when(!label.is_empty(), |d| d.child(label));
+        .child(track);
     hover.bind(control)
 }
 

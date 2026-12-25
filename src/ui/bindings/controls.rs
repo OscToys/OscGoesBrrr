@@ -4,7 +4,7 @@ use gpui_component::slider::SliderEvent;
 
 pub(crate) enum ToggleKind {
     Enabled(String),
-    Setting,
+    Setting { title: String, help: String },
     Preference(String),
 }
 
@@ -85,11 +85,13 @@ impl Desktop {
         let parent = parent.to_owned();
         let k = k.to_owned();
         let control = match kind {
-            ToggleKind::Enabled(label) => {
-                switch(key, on, String::new(), false, window, cx).aria_label(label)
+            ToggleKind::Enabled(label) => switch(key, on, label, false, window, cx),
+            ToggleKind::Preference(label) => {
+                switch(key, on, label.clone(), false, window, cx).child(label)
             }
-            ToggleKind::Preference(label) => switch(key, on, label, false, window, cx),
-            ToggleKind::Setting => switch(key, on, String::new(), true, window, cx),
+            ToggleKind::Setting { title, help } => switch(key, on, title.clone(), true, window, cx)
+                .aria_description(help.clone())
+                .child(switch_description(title, help)),
         };
         control.on_click(cx.listener(move |app, _, _, cx| {
             app.change(

@@ -88,7 +88,7 @@ impl ParameterGrid {
             cx.entity(),
             "parameter-grid",
             sizes.clone(),
-            move |_, range, window, _| {
+            move |app, range, window, _| {
                 range
                     .map(|row| {
                         let mut line = box_row()
@@ -101,7 +101,14 @@ impl ParameterGrid {
                                 continue;
                             };
                             let (cell, _) = metrics.cell(param, window);
-                            line = line.child(cell.render(*i, col, cols, row + 1 == sizes.len()));
+                            line = line.child(cell.render(
+                                *i,
+                                col,
+                                cols,
+                                row + 1 == sizes.len(),
+                                param,
+                                app,
+                            ));
                         }
                         line
                     })

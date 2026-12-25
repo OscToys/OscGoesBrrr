@@ -74,16 +74,28 @@ jobs:
           choco upgrade nsis.install --version=3.13.0 --allow-downgrade -y
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $version = if ($env:VERSION -eq 'dev') { '0.0.0-dev' } else { $env:VERSION }
+          if ($env:VERSION -ne 'dev') {
+            $info = (Get-Item target/release/ogb-native.exe).VersionInfo
+            if ($info.FileVersion -cne $version -or $info.ProductVersion -cne $version) {
+              throw "Executable version does not match $version"
+            }
+          }
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /WX "/DVERSION=$version" packaging\windows\installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Copy-Item target/release/ogb-native.exe "target/bundle/OscGoesBrrr-windows-portable-$env:VERSION.exe"
           Copy-Item target/release/OscGoesBrrr-setup.exe "target/bundle/OscGoesBrrr-windows-setup-$env:VERSION.exe"
+          ./packaging/windows/test-setup.ps1 -Version $version
       - name: Linux AppImage
         if: runner.os == 'Linux'
-        run: bash packaging/linux/package.sh
+        run: |
+          bash packaging/linux/package.sh
+          OGB_TEST_VERSION="$VERSION" cargo test --locked -p osc-goes-brrr stages_packaged_appimage
       - name: macOS disk image and app archive
         if: runner.os == 'macOS'
         run: |
+          python3 -m venv "$RUNNER_TEMP/ogb-dmg"
+          source "$RUNNER_TEMP/ogb-dmg/bin/activate"
+          python -m pip install dmgbuild==1.6.5
           bash packaging/macos/package.sh
           OGB_TEST_VERSION="$VERSION" cargo test --locked -p osc-goes-brrr stages_packaged_mac_update
       - uses: actions/upload-artifact@v7

@@ -4,6 +4,29 @@ use gpui::{TestAppContext, size};
 use crate::plugins::intiface::config::new_output;
 use crate::plugins::{links::new_link, vrchat::config::PARAM};
 
+#[test]
+fn reload_distinguishes_an_unrelated_link_edit_from_ambiguous_reordering() {
+    let path = "/outputs/0/links/0/parameter";
+    let mut original = crate::tests::configured(new_link(PARAM));
+    let mut edited = original.clone();
+    edited["outputs"][0]["links"][0]["enabled"] = json!(false);
+    assert!(fields::same_field(&original, &edited, path));
+    let other = edited["outputs"][0]["links"][0].clone();
+    original["outputs"][0]["links"]
+        .as_array_mut()
+        .unwrap()
+        .push(other);
+    let mut reordered = original.clone();
+    reordered["outputs"][0]["links"]
+        .as_array_mut()
+        .unwrap()
+        .swap(0, 1);
+    assert!(!fields::same_field(&original, &reordered, path));
+    let mut removed = original.clone();
+    removed["outputs"][0]["links"] = json!([]);
+    assert!(!fields::same_field(&original, &removed, path));
+}
+
 #[gpui::test]
 fn unchanged_edits_keep_the_published_routes(cx: &mut TestAppContext) {
     let (_dir, view, cx) = test_desktop(cx);
@@ -81,7 +104,7 @@ fn device_confirmation_survives_refresh_and_rejects_stale_edits(cx: &mut TestApp
             assert_eq!(list(&app.read(cx).config.data["outputs"]).len(), remaining);
         });
     }
-    assert!(cx.update(|_, cx| app.update(cx, |app, cx| app.save_before_close(cx))));
+    assert!(crate::ui::tests::save(&app, cx));
     let saved = Document::open(dir.path(), DocumentKind::Config);
     assert_eq!(saved.data["outputs"], json!([]));
 }
@@ -106,7 +129,13 @@ fn deletion_preserves_other_panels_and_editors(cx: &mut TestAppContext) {
                 "/outputs/2/links/0".into(),
             ]);
             let path = "/plugins/vrchat/maxLevelParam";
-            let (_, field) = app.bound_input(&V::Null, (FieldRole::Optional, path), "", window, cx);
+            let (_, field) = app.bound_input(
+                &V::Null,
+                (FieldRole::Optional, path),
+                ("Field", ""),
+                window,
+                cx,
+            );
             app.remove_item("/outputs", 1, cx);
             assert_eq!(app.config.data["outputs"][1]["id"], "intiface.2.0");
             assert!(app.fields.is_current(path, &field));
@@ -161,8 +190,8 @@ fn edit_and_close_device(cx: &mut TestAppContext) {
     assert!(expanded.left() > switching.left() && switching.left() > disabled.left());
     cx.update(|_, cx| {
         assert_eq!(app.read(cx).config.data["outputs"][0]["enabled"], false);
-        assert!(app.update(cx, |app, cx| app.save_before_close(cx)));
     });
+    assert!(crate::ui::tests::save(&app, cx));
     let saved = Document::open(dir.path(), DocumentKind::Config);
     assert_eq!(saved.data["outputs"][0]["enabled"], false);
 }

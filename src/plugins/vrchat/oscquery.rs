@@ -11,7 +11,7 @@ use std::{
     io::{BufRead, BufReader, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const SERVICE: &str = "_oscjson._tcp.local.";
@@ -134,9 +134,42 @@ pub(super) fn announce(ip: Ipv4Addr, port: u16) -> Result<()> {
     Ok(())
 }
 
+// Discovery outlives individual avatars. Give each avatar its own HTTP
+// connection pool so a reset interrupts even a blocked response body.
+#[derive(Default)]
+pub(super) struct Queries {
+    discovery: Option<ureq::Agent>,
+    parameters: Option<ureq::Agent>,
+    parameter_worker: Option<thread::Thread>,
+}
+
+impl Queries {
+    pub(super) fn wake_parameters(&self) {
+        if let Some(worker) = &self.parameter_worker {
+            worker.unpark();
+        }
+    }
+
+    pub(super) fn cancel_parameters(&mut self) {
+        if let Some(agent) = self.parameters.take() {
+            agent.shutdown();
+        }
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.cancel_parameters();
+        if let Some(agent) = self.discovery.take() {
+            agent.shutdown();
+        }
+        self.wake_parameters();
+    }
+}
+
 pub(super) fn query_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(2)))
+        .timeout_global(Some(Duration::from_secs(5)))
+        .timeout_connect(Some(Duration::from_secs(2)))
+        .timeout_resolve(Some(Duration::from_secs(2)))
         .proxy(None)
         .max_redirects(0)
         .build()
@@ -164,8 +197,94 @@ fn collect(node: &V, out: &mut Vec<(String, V)>) {
         }
     }
 }
+
+fn local_target(info: &V) -> Option<SocketAddr> {
+    // Accept the loopback alias without resolving arbitrary advertised names.
+    let ip = match text(&info["OSC_IP"]) {
+        "localhost" => Ipv4Addr::LOCALHOST,
+        address => address.parse::<Ipv4Addr>().ok()?,
+    };
+    let port = u16::try_from(info["OSC_PORT"].as_u64()?).ok()?;
+    (port != 0 && (ip.is_loopback() || local_ips().contains(&ip)))
+        .then(|| SocketAddr::from((ip, port)))
+}
+
+#[test]
+fn feedback_stays_local_and_requires_a_valid_port() {
+    for ip in ["localhost.example", "other.local", "192.0.2.1"] {
+        assert!(local_target(&json!({"OSC_IP":ip,"OSC_PORT":9000})).is_none());
+    }
+    for port in [0, 65536] {
+        assert!(local_target(&json!({"OSC_IP":"localhost","OSC_PORT":port})).is_none());
+    }
+}
+
+fn load_parameters(state: &Shared, agent: &ureq::Agent, host: &str, generation: u64) -> Result<()> {
+    let root = query(agent, host, "")?;
+    let mut values = vec![];
+    collect(&root, &mut values);
+    let mut s = state.lock().unwrap();
+    if !s.quit && s.inputs.osc.merge(generation, values) {
+        s.log("OSCQuery parameters loaded");
+    }
+    Ok(())
+}
+
+// An avatar change can arrive during a slow HOST_INFO probe. Read from the
+// last verified endpoint independently. Changing endpoints also advances the
+// avatar generation, so merge() rejects responses from a previous server.
+pub(super) fn parameters(state: Shared) {
+    state.lock().unwrap().inputs.osc.queries.parameter_worker = Some(thread::current());
+    let mut retry: Option<(u64, Instant)> = None;
+    loop {
+        let request = {
+            let mut s = state.lock().unwrap();
+            if s.quit {
+                return;
+            }
+            let osc = &mut s.inputs.osc;
+            // Capture the generation and its cancellation handle atomically.
+            osc.parameter_request().map(|(host, generation)| {
+                let agent = osc.queries.parameters.get_or_insert_with(query_agent);
+                (host, generation, agent.clone())
+            })
+        };
+        let Some((host, generation, agent)) = request else {
+            thread::park();
+            continue;
+        };
+        // A new avatar bypasses the retry delay. A pending wake for the
+        // same avatar must not shorten it.
+        if let Some((failed, deadline)) = retry
+            && generation == failed
+            && let Some(wait) = deadline.checked_duration_since(Instant::now())
+        {
+            thread::park_timeout(wait);
+            continue;
+        }
+        if let Err(error) = load_parameters(&state, &agent, &host, generation) {
+            let mut s = state.lock().unwrap();
+            if s.quit || s.inputs.osc.generation != generation {
+                continue;
+            }
+            if retry.is_none_or(|(failed, _)| failed != generation) {
+                s.log(format!("OSCQuery {host}/: {error}, retrying"));
+            }
+            retry = Some((generation, Instant::now() + Duration::from_millis(500)));
+        }
+    }
+}
+
 pub(crate) fn discover(state: Shared) {
     let agent = query_agent();
+    {
+        let mut s = state.lock().unwrap();
+        if s.quit {
+            return;
+        }
+        s.inputs.osc.queries.discovery = Some(agent.clone());
+    }
+    let mut last_failure = None;
     loop {
         let (mut hosts, previous, generation, bulk, logs) = {
             let s = state.lock().unwrap();
@@ -187,6 +306,7 @@ pub(crate) fn discover(state: Shared) {
             hosts.insert(0, host)
         }
         let mut found = None;
+        let mut http_error = None;
         let mut checked = HashSet::new();
         for host in hosts {
             if state.lock().unwrap().quit {
@@ -195,40 +315,56 @@ pub(crate) fn discover(state: Shared) {
             if !checked.insert(host.clone()) {
                 continue;
             }
-            if let Ok(info) = query(&agent, &host, "?HOST_INFO")
-                && text(&info["NAME"]).starts_with("VRChat-Client-")
-                && let Ok(target) =
-                    format!("{}:{}", text(&info["OSC_IP"]), info["OSC_PORT"]).parse::<SocketAddr>()
-                && (target.ip().is_loopback() || local_ips().iter().any(|ip| target.ip() == *ip))
-            {
+            let info = match query(&agent, &host, "?HOST_INFO") {
+                Ok(info) => info,
+                Err(error) => {
+                    http_error
+                        .get_or_insert_with(|| format!("OSCQuery {host}/?HOST_INFO: {error}"));
+                    continue;
+                }
+            };
+            let Some(name) = info["NAME"].as_str() else {
+                continue;
+            };
+            if !name.starts_with("VRChat-Client-") {
+                state.lock().unwrap().inputs.osc.forget_host(&host);
+                continue;
+            }
+            if let Some(target) = local_target(&info) {
                 found = Some((host, target));
                 break;
             }
         }
         if let Some((host, target)) = found {
+            last_failure = None;
             let mut s = state.lock().unwrap();
-            if s.inputs.osc.select(&host, target) {
+            let reconnect = !matches!(s.inputs.osc.query, QueryStatus::Connected { .. });
+            let changed = s.inputs.osc.select(&host, target);
+            if changed || reconnect {
                 s.log(format!("VRChat OSCQuery {host}, OSC {target}"));
-            }
-            let request = s.inputs.osc.generation;
-            let needs_bulk = request != 0 && !s.inputs.osc.bulk;
-            drop(s);
-            if needs_bulk && let Ok(root) = query(&agent, &host, "") {
-                let mut values = vec![];
-                collect(&root, &mut values);
-                let mut s = state.lock().unwrap();
-                if s.inputs.osc.merge(request, values) {
-                    s.log("OSCQuery parameters loaded");
-                }
             }
         } else {
             // Retain the endpoint identity across transient mDNS loss.
             let mut s = state.lock().unwrap();
-            s.inputs.osc.query = if checked.is_empty() {
-                QueryStatus::NotFound
-            } else {
+            let status = if http_error.is_some() {
                 QueryStatus::Failed
+            } else if s.inputs.osc.scan_failed {
+                QueryStatus::ScanFailed
+            } else if checked.is_empty() {
+                QueryStatus::Searching
+            } else {
+                QueryStatus::NotFound
             };
+            if last_failure != Some(status) {
+                last_failure = Some(status);
+                s.log(http_error.unwrap_or_else(|| {
+                    format!(
+                        "OSCQuery scan: {status:?}, {} local candidates",
+                        checked.len()
+                    )
+                }));
+            }
+            s.inputs.osc.query = status;
         }
         for _ in 0..if bulk { 50 } else { 5 } {
             thread::park_timeout(Duration::from_millis(100));

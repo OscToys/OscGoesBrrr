@@ -37,13 +37,16 @@ pub fn now() -> u64 {
 pub struct Runtime {
     pub update_watch: crate::update::Watch,
     pub update: Option<crate::update::Update>,
-    pub install: bool,
+    pub install_after_exit: Option<crate::update::Installer>,
     pub config: Arc<Settings>,
+    pub config_paused: bool,
+    pub close_requested: bool,
     pub quit: bool,
     pub inputs: Inputs,
     pub outputs: OutputState,
     pub level_updates: Option<async_channel::Sender<()>>,
     pub logs: VecDeque<String>,
+    pub traffic: diagnostics::Traffic,
     pub seen: Vec<Seen>,
     pub log_revision: u64,
 }
@@ -65,20 +68,36 @@ pub enum SnapshotRequest {
 }
 
 impl Runtime {
-    pub fn set_config(&mut self, settings: Arc<Settings>, invalid: bool) {
-        let channel = (!invalid).then_some(settings.release_channel);
+    pub fn outputs_enabled(&self) -> bool {
+        !self.quit && !self.close_requested && !self.config_paused
+    }
+
+    // Keep the last published snapshot for workers winding down. Never
+    // give them routes from a pending migration or a failed reload.
+    pub fn set_config(&mut self, settings: Option<Arc<Settings>>) {
+        if settings
+            .as_ref()
+            .is_none_or(|next| !Arc::ptr_eq(next, &self.config))
+        {
+            self.reset_levels();
+        }
+        self.config_paused = settings.is_none();
+        let channel = settings.as_ref().map(|s| s.release_channel);
         if self.update_watch.set_channel(channel) {
             self.update = None;
-            self.install = false;
         }
-        self.config = settings;
+        if let Some(settings) = settings {
+            self.config = settings;
+        }
     }
 
     pub fn log(&mut self, msg: impl Into<String>) {
         if self.logs.len() >= 1000 {
             self.logs.pop_front();
         }
-        self.logs.push_back(format!("{}  {}", now(), msg.into()));
+        let time = jiff::Zoned::now();
+        self.logs
+            .push_back(format!("{}  {}", time.strftime("%F %T%.3f"), msg.into()));
         self.log_revision += 1;
     }
 
@@ -141,7 +160,17 @@ impl Runtime {
         plugins::outputs().any(|output| output.uses_input(self, plugin))
     }
 
-    pub fn notify_levels(&self) {
+    pub fn reset_levels(&mut self) {
+        for plugin in plugins::ALL {
+            plugin.output_level(self, None);
+        }
+    }
+
+    pub fn notify_levels(&mut self) {
+        let level = self.max_level();
+        for plugin in plugins::ALL {
+            plugin.output_level(self, Some(level));
+        }
         if let Some(updates) = &self.level_updates {
             // Never wait for the UI. One pending wake covers all newer samples.
             let _ = updates.try_send(());

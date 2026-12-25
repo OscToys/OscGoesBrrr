@@ -2,7 +2,11 @@ use super::{Intiface, devices::Controller};
 use crate::plugins::Plugin;
 use crate::runtime::{Runtime, Seen, now};
 use serde_json::Value as V;
-use std::{collections::BTreeMap, sync::Arc, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    sync::Arc,
+    time::Instant,
+};
 
 #[derive(Default)]
 pub struct State {
@@ -48,13 +52,25 @@ impl Intiface {
         }
         commands
     }
-    // Scanning can send several lists on one connection. Rebuild motion state
-    // even if a new endpoint reuses an old index, and report only a new session.
-    pub fn replace_devices(state: &mut Runtime, uri: &str, devices: Vec<Controller>) -> bool {
+
+    // Refresh motion, routes and readings with each list. Carry command state
+    // only across consecutive observations of a feature in this session.
+    pub fn replace_devices(state: &mut Runtime, uri: &str, mut devices: Vec<Controller>) -> bool {
         let session = &mut state.outputs.intiface;
         let connected = session.uri.as_deref() != Some(uri);
         if connected {
             session.uri = Some(uri.into());
+        } else {
+            let mut previous: HashMap<_, _> = session
+                .devices
+                .iter()
+                .map(|device| (device.id.as_str(), device))
+                .collect();
+            for device in &mut devices {
+                if let Some(old) = previous.remove(device.id.as_str()) {
+                    device.resume_commands(old);
+                }
+            }
         }
         let time = now();
         state.seen.extend(devices.iter().map(|d| Seen {
@@ -64,16 +80,20 @@ impl Intiface {
             time,
         }));
         session.devices = devices;
+        state.reset_levels();
+        connected
+    }
+
+    pub(crate) fn disconnect(state: &mut Runtime) -> bool {
+        let session = &mut state.outputs.intiface;
+        session.devices.clear();
+        let connected = session.uri.take().is_some();
+        state.reset_levels();
         connected
     }
 }
 
 impl State {
-    pub fn disconnect(&mut self) -> bool {
-        self.devices.clear();
-        self.uri.take().is_some()
-    }
-
     // Compare small live meter values before cloning. Device metadata is
     // shared until the next DeviceList or output mode change.
     pub fn changed(&self, previous: &Status) -> bool {
@@ -139,7 +159,7 @@ fn repeated_device_lists_only_signal_one_connection_per_session() {
     assert_eq!(state.outputs.intiface.devices.len(), 1);
     assert_eq!(state.seen.len(), 1);
     assert_eq!(state.seen[0].plugin, Intiface.id());
-    assert!(state.outputs.intiface.disconnect());
+    assert!(Intiface::disconnect(&mut state));
     assert!(state.outputs.intiface.devices.is_empty());
     assert!(Intiface::replace_devices(&mut state, "first", vec![]));
     assert!(Intiface::replace_devices(&mut state, "second", vec![]));

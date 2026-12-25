@@ -52,13 +52,25 @@ pub fn upgrade_config(mut raw: V) -> Result<V> {
     if v == 5 {
         // New built-ins may have no section in an older v5 file. Never
         // overwrite a present section, even if its contents are invalid.
-        let sections = raw["plugins"]
-            .as_object_mut()
+        raw["plugins"]
+            .as_object()
             .filter(|sections| !sections.is_empty())
             .context("Missing plugins")?;
         for plugin in plugins::ALL {
-            if !sections.contains_key(plugin.id()) {
-                sections.insert(plugin.id().to_owned(), plugin.defaults());
+            let id = plugin.id();
+            if raw["plugins"].get(id).is_none() {
+                // A saved route proves the plugin was already in use. Filling
+                // in missing settings could activate it under new defaults.
+                ensure!(
+                    !list(&raw["outputs"]).iter().any(|output| {
+                        output["plugin"] == id
+                            || list(&output["links"])
+                                .iter()
+                                .any(|link| link["plugin"] == id)
+                    }),
+                    "Missing plugins.{id} settings for a configured output or link"
+                );
+                raw["plugins"][id] = plugin.defaults();
             }
         }
         return Ok(raw);
